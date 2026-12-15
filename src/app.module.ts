@@ -1,5 +1,9 @@
+import { GestaoModule } from './gestao/gestao.module';
+import { OperacoesModule } from './operacoes/operacoes.module';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { PerdasModule } from './perdas/perdas.module';
+import { CargasModule } from './cargas/cargas.module';
 
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -51,12 +55,16 @@ import { WhatsappModule } from './whatsapp/whatsapp.module';
     // BUSINESS
     // ==================================================
 
+    GestaoModule,
     ClientesModule,
     ComprasModule,
     DashboardModule,
     VendasModule,
+    OperacoesModule,
     FinanceiroModule,
     AlertasModule,
+    PerdasModule,
+    CargasModule,
     EstoqueModule,
     RomaneiosModule,
     FornecedoresModule,

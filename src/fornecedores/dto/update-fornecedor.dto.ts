@@ -11,6 +11,7 @@ import {
 } from 'class-validator';
 
 export class UpdateFornecedorDto {
+  @IsOptional() @IsString() @MaxLength(2000) motivoAlteracao?: string;
   //////////////////////////////////////////////////
   // NOME
   //////////////////////////////////////////////////

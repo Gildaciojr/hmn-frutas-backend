@@ -1,5 +1,12 @@
+import { GestaoService } from '../gestao/gestao.service';
+import { CancelarCompraDto } from '../gestao/gestao.dto';
+import { RejectedIntention } from '../common/utils/intention-rejection';
+import { IdempotentReplay } from '../common/utils/operational-intention';
+import type { Response } from 'express';
 import {
   Body,
+  Headers,
+  Res,
   Controller,
   Get,
   Param,
@@ -27,26 +34,32 @@ import { UpdateCompraDto } from './dto/update-compra.dto';
 @UseGuards(JwtAuthGuard)
 @Controller('compras')
 export class ComprasController {
-  constructor(private readonly service: ComprasService) {}
+  constructor(private readonly service: ComprasService, private readonly gestao: GestaoService) {}
 
   ////////////////////////////////////////////////////////////
   // CREATE
   ////////////////////////////////////////////////////////////
 
   @Post()
-  create(
+  async create(
     @Body()
     body: CreateCompraDto,
 
     @Req()
     req: Request,
+    @Headers('idempotency-key') key?: string,
+    @Res({ passthrough: true }) response?: Response,
   ) {
     const usuario = req.user as JwtPayload;
 
-    return this.service.create(body, {
+    try { return await this.service.create(body, {
       id: usuario.sub,
       nome: usuario.nome,
-    });
+    }, { requireKey: true, key }); } catch (error: unknown) {
+      if(error instanceof RejectedIntention && error.replayed) response?.setHeader('Idempotency-Replayed','true');
+      if (error instanceof IdempotentReplay) { response?.setHeader('Idempotency-Replayed', 'true'); return error.snapshot; }
+      throw error;
+    }
   }
 
   ////////////////////////////////////////////////////////////
@@ -118,7 +131,7 @@ export class ComprasController {
     @Body()
     body: UpdateCompraDto,
   ) {
-    return this.service.update(id, body);
+    return this.service.update(id, body, { requireVersion: true });
   }
 
   ////////////////////////////////////////////////////////////
@@ -132,4 +145,9 @@ export class ComprasController {
   ) {
     return this.service.findOne(id);
   }
+  @Patch(':id/cancelar')
+  async cancelar(@Param('id')id:string,@Body()body:CancelarCompraDto,@Req()req:Request & {user:JwtPayload},@Headers('idempotency-key')key:string|undefined,@Res({passthrough:true})res:Response){
+    try{return await this.gestao.cancelarCompra(id,body,req.user.sub,{requireKey:true,key});}catch(error:unknown){if(error instanceof RejectedIntention&&error.replayed)res.setHeader('Idempotency-Replayed','true');if(error instanceof IdempotentReplay){res.setHeader('Idempotency-Replayed','true');return error.snapshot;}throw error;}
+  }
+
 }

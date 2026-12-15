@@ -1,3 +1,4 @@
+import { publicPaymentNote } from "../../common/utils/public-payment-note";
 import type { Prisma } from '@prisma/client';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -127,6 +128,7 @@ export interface FornecedorRelatorioData {
       valorPago: Prisma.Decimal | null;
       valorRestante: Prisma.Decimal | null;
       statusFinanceiro: string;
+      substituidaPorAcordoId?: string | null;
       vencimento: Date | string | null;
     }[];
   };
@@ -689,7 +691,12 @@ export function buildFornecedorRelatorioTemplate(
             tableCell(money(title.valor), 'right'),
             tableCell(money(title.valorPago), 'right'),
             tableCell(money(title.valorRestante), 'right'),
-            tableCell(title.statusFinanceiro, 'center'),
+            tableCell(
+              title.substituidaPorAcordoId
+                ? 'NEGOCIADO'
+                : title.statusFinanceiro,
+              'center',
+            ),
           ]),
         ],
       },
@@ -737,7 +744,7 @@ export function buildFornecedorRelatorioTemplate(
             tableCell(formatDate(pagamento.pagoEm), 'center'),
             tableCell(pagamento.formaPagamento, 'center'),
             tableCell(money(pagamento.valor), 'right'),
-            tableCell(pagamento.observacoes ?? '-'),
+            tableCell(publicPaymentNote(pagamento.observacoes) || '-'),
           ]),
         ],
       },

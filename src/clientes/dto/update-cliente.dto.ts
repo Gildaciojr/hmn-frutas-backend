@@ -14,6 +14,7 @@ import {
 import { TipoCliente } from '@prisma/client';
 
 export class UpdateClienteDto {
+  @IsOptional() @IsString() @MaxLength(2000) motivoAlteracao?: string;
   //////////////////////////////////////////////////
   // TIPO CLIENTE
   //////////////////////////////////////////////////

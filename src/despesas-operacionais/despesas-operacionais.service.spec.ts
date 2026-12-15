@@ -52,7 +52,7 @@ async function setup(failAt?: 'payment' | 'expense') {
     },
   };
   const transaction = jest.fn(
-    async (work: (tx: typeof tx) => Promise<unknown>) => {
+    async (work: (transactionClient: typeof tx) => Promise<unknown>) => {
       staged.length = 0;
       const result = await work(tx);
       committed.push(...staged);
@@ -113,6 +113,7 @@ describe('Paid operational expense', () => {
     expect(event.transacaoId).toBe('title');
     expect(event.formaPagamento).toBe(title.formaPagamento);
     expect(event.pagoEm).toEqual(title.pagoEm);
+    if (event.pagoEm === undefined) throw new Error('Payment fixture must provide pagoEm');
     expect(new Date(event.pagoEm).toISOString()).toBe(
       '2026-10-02T18:34:56.000Z',
     );

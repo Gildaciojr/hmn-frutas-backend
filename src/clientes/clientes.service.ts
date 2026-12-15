@@ -1,3 +1,6 @@
+import { requireAuditReason } from '../gestao/audit-context';
+import { cadastroWhere } from '../gestao/gestao.dto';
+import { serializableTransaction } from '../financeiro/financial-state';
 import { Injectable, NotFoundException } from '@nestjs/common';
 
 import {
@@ -43,7 +46,8 @@ export class ClientesService {
   ////////////////////////////////////////////////////////////
 
   create(data: CreateClienteDto) {
-    return this.prisma.cliente.create({
+    return serializableTransaction(this.prisma, async tx => {
+    return tx.cliente.create({
       data: {
         ////////////////////////////////////////////////////////
         // TIPO
@@ -108,6 +112,8 @@ export class ClientesService {
         descontoPercentual: data.descontoPercentual ?? 0,
       },
     });
+  
+    });
   }
 
   ////////////////////////////////////////////////////////////
@@ -115,7 +121,8 @@ export class ClientesService {
   ////////////////////////////////////////////////////////////
 
   async update(id: string, data: UpdateClienteDto) {
-    const cliente = await this.prisma.cliente.findUnique({
+    return serializableTransaction(this.prisma, async tx => {
+    const cliente = await tx.cliente.findUnique({
       where: {
         id,
       },
@@ -125,7 +132,8 @@ export class ClientesService {
       throw new NotFoundException('Cliente não encontrado');
     }
 
-    return this.prisma.cliente.update({
+    if (data.descontoPercentual !== undefined && !new Prisma.Decimal(data.descontoPercentual).eq(cliente.descontoPercentual)) requireAuditReason();
+    return tx.cliente.update({
       where: {
         id,
       },
@@ -228,14 +236,17 @@ export class ClientesService {
         }),
       },
     });
+  
+    });
   }
 
   ////////////////////////////////////////////////////////////
   // LIST
   ////////////////////////////////////////////////////////////
 
-  findAll() {
+  findAll(situacao?: string) {
     return this.prisma.cliente.findMany({
+      where: cadastroWhere(situacao),
       orderBy: {
         createdAt: 'desc',
       },
@@ -585,8 +596,11 @@ export class ClientesService {
             referencia: title.referencia,
             valor: Number(title.valor),
             valorPago: Number(title.valorPago ?? 0),
-            valorRestante: Number(title.valorRestante ?? 0),
+            valorRestante: title.substituidaPorAcordoId
+              ? 0
+              : Number(title.valorRestante ?? 0),
             statusFinanceiro: title.statusFinanceiro,
+            substituidaPorAcordoId: title.substituidaPorAcordoId,
             vencimento: title.vencimento,
             pagamentos: pagamentos
               .filter((event) => event.transacaoId === title.id)
@@ -850,6 +864,8 @@ export class ClientesService {
       );
       return {
         id: cliente.id,
+        ativo: cliente.ativo,
+        updatedAt: cliente.updatedAt,
         nome: cliente.nome,
         telefone: cliente.telefone ?? '',
         proprietarioNome: cliente.proprietarioNome ?? '',

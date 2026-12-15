@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import { Prisma } from '@prisma/client';
 import PdfPrinter from 'pdfmake';
 
 import type { TDocumentDefinitions } from 'pdfmake/interfaces';
@@ -26,6 +27,16 @@ const PdfPrinterClass = PdfPrinter as unknown as {
     };
   };
 };
+
+export function historicoDaContraparte<T extends { acordo: { contraparteId: string } }>(historico: T[], contraparteId: string | null): T[] {
+  return historico.filter(link => link.acordo.contraparteId === contraparteId);
+}
+const incluirAcordo = {
+  acordosHistoricos: { include: { acordo: { include: { titulo: true, _count: { select: { titulos: true } } } } }, orderBy: { acordo: { createdAt: 'desc' } } },
+  substituidaPorAcordo: {
+    include: { titulo: true, _count: { select: { titulos: true } } },
+  },
+} satisfies Prisma.TransacaoInclude;
 
 @Injectable()
 export class RomaneiosService {
@@ -56,7 +67,17 @@ export class RomaneiosService {
         // FINANCEIRO
         ////////////////////////////////////////////////////
 
-        transacoes: true,
+        transacoes: { include: incluirAcordo },
+
+        ////////////////////////////////////////////////////
+        // ORIGEM: somente a data, nunca custo ou margem
+        ////////////////////////////////////////////////////
+
+        compraOrigem: {
+          select: {
+            dataCompra: true,
+          },
+        },
       },
     });
 
@@ -120,6 +141,7 @@ export class RomaneiosService {
 
         venda: {
           ...venda,
+          transacoes: venda.transacoes.map(t => ({ ...t, acordosHistoricos: historicoDaContraparte(t.acordosHistoricos, venda.clienteId) })),
           cliente: venda.cliente,
         },
       });
@@ -215,7 +237,17 @@ export class RomaneiosService {
         // FINANCEIRO
         ////////////////////////////////////////////////////
 
-        transacoes: true,
+        transacoes: { include: incluirAcordo },
+
+        ////////////////////////////////////////////////////
+        // FAZENDA
+        ////////////////////////////////////////////////////
+
+        fazendaFornecedor: {
+          select: {
+            nome: true,
+          },
+        },
       },
     });
 
@@ -339,7 +371,18 @@ export class RomaneiosService {
           vencimento: transacao.vencimento,
 
           descricao: transacao.descricao,
+
+          substituidaPorAcordoId: transacao.substituidaPorAcordoId,
+
+          substituidaPorAcordo: transacao.substituidaPorAcordo,
+          acordosHistoricos: historicoDaContraparte(transacao.acordosHistoricos, compra.fornecedorId),
         })),
+
+        revisao: compra.revisao,
+
+        icmsNoCalculo: compra.icmsNoCalculo,
+
+        fazendaFornecedor: compra.fazendaFornecedor,
 
         usuarioResponsavelNome: compra.usuarioResponsavelNome,
 
@@ -398,3 +441,4 @@ export class RomaneiosService {
     });
   }
 }
+

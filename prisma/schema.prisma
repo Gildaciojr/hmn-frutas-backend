@@ -84,7 +84,13 @@ enum TipoCliente {
 //////////////////////////////////////////////////
 
 model User {
-  id String @id @default(uuid())
+  auditoriasOperacionais AuditoriaOperacional[]
+  acordosCriados AcordoFinanceiro[] @relation("AcordoAutor")
+  acordosRevertidos AcordoFinanceiro[] @relation("AcordoReversor")
+  perdasRegistradas PerdaEstoque[] @relation("PerdaAutor")
+  perdasRevertidas PerdaEstoque[] @relation("PerdaReversor")
+  intencoesOperacionais IntencaoOperacional[]
+  id                    String                @id @default(uuid())
 
   //////////////////////////////////////////////////
   // DADOS
@@ -133,6 +139,7 @@ model User {
 //////////////////////////////////////////////////
 
 model Cliente {
+  ativo Boolean @default(true)
   id String @id @default(uuid())
 
   //////////////////////////////////////////////////
@@ -231,6 +238,7 @@ model Cliente {
 //////////////////////////////////////////////////
 
 model Compra {
+  perdasOrigem PerdaEstoque[]
   id String @id @default(uuid())
 
   //////////////////////////////////////////////////
@@ -282,6 +290,7 @@ model Compra {
   motoristaTelefone String?
 
   icmsOutros Decimal? @db.Decimal(10, 2)
+  icmsNoCalculo Boolean @default(false)
 
   //////////////////////////////////////////////////
   // PESAGEM
@@ -365,7 +374,9 @@ model Compra {
 
   createdAt DateTime @default(now())
 
-  updatedAt DateTime @updatedAt
+  updatedAt           DateTime             @updatedAt
+  revisao             Int                  @default(0)
+  intencaoOperacional IntencaoOperacional?
 
   //////////////////////////////////////////////////
   // RELAÇÕES
@@ -547,6 +558,7 @@ model Venda {
   descontoValor Decimal? @db.Decimal(10, 2)
 
   icmsOutros Decimal? @db.Decimal(10, 2)
+  icmsNoCalculo Boolean @default(false)
 
   // ==============================================
   // FECHAMENTO
@@ -604,7 +616,9 @@ model Venda {
 
   createdAt DateTime @default(now())
 
-  updatedAt DateTime @updatedAt
+  updatedAt           DateTime             @updatedAt
+  revisao             Int                  @default(0)
+  intencaoOperacional IntencaoOperacional?
 
   //////////////////////////////////////////////////
   // RELAÇÕES
@@ -688,6 +702,12 @@ enum SeveridadeAlerta {
 //////////////////////////////////////////////////
 
 model Transacao {
+  acordoOrigemId String? @unique
+  acordoOrigem AcordoFinanceiro? @relation("TituloDoAcordo", fields: [acordoOrigemId], references: [id], onDelete: Restrict)
+  substituidaPorAcordoId String?
+  substituidaPorAcordo AcordoFinanceiro? @relation("TitulosSubstituidos", fields: [substituidaPorAcordoId], references: [id], onDelete: Restrict)
+  acordosHistoricos AcordoTitulo[]
+  @@index([substituidaPorAcordoId])
   id String @id @default(uuid())
 
   //////////////////////////////////////////////////
@@ -784,7 +804,9 @@ model Transacao {
 
   createdAt DateTime @default(now())
 
-  updatedAt DateTime @updatedAt
+  updatedAt           DateTime             @updatedAt
+  revisao             Int                  @default(0)
+  intencaoOperacional IntencaoOperacional?
 
   //////////////////////////////////////////////////
   // ÍNDICES
@@ -813,6 +835,7 @@ model Transacao {
 //////////////////////////////////////////////////
 
 model PagamentoTransacao {
+  intencaoAcordo IntencaoOperacional? @relation("PagamentoIntencaoAcordo")
   id String @id @default(uuid())
 
   //////////////////////////////////////////////////
@@ -898,6 +921,7 @@ model PagamentoTransacao {
 //////////////////////////////////////////////////
 
 model Fornecedor {
+  ativo Boolean @default(true)
   id String @id @default(uuid())
 
   //////////////////////////////////////////////////
@@ -961,6 +985,7 @@ model Fornecedor {
 //////////////////////////////////////////////////
 
 model FazendaFornecedor {
+  ativo Boolean @default(true)
   id String @id @default(uuid())
 
   fornecedorId String
@@ -1191,4 +1216,151 @@ model AlertaSistema {
   @@index([lido])
   @@index([resolvido])
   @@index([createdAt])
+}
+
+enum TipoIntencaoOperacional {
+  CADASTRO_SITUACAO
+  COMPRA_CANCELAR
+  VENDA_CANCELAR
+  COMPRA_CRIAR
+  VENDA_CRIAR
+  PERDA_CRIAR
+  PERDA_REVERTER
+  COMPRA_VENDA_CRIAR
+  ACORDO_CRIAR
+  ACORDO_PAGAR
+  ACORDO_REVERTER
+}
+
+model IntencaoOperacional {
+  acordoId String?
+  acordo AcordoFinanceiro? @relation(fields: [acordoId], references: [id], onDelete: Restrict)
+  pagamentoAcordoId String? @unique
+  pagamentoAcordo PagamentoTransacao? @relation("PagamentoIntencaoAcordo", fields: [pagamentoAcordoId], references: [id], onDelete: Restrict)
+  id                String                  @id @default(uuid())
+  atorId            String
+  tipo              TipoIntencaoOperacional
+  contexto          String                  @default("AVULSA") @db.VarChar(80)
+  chave             String                  @db.VarChar(36)
+  fingerprint       String                  @db.Char(64)
+  versaoFingerprint Int                     @default(1)
+  compraId          String?                 @unique
+  vendaId           String?                 @unique
+  transacaoId       String?                 @unique
+  perdaId           String?
+  resposta          Json?
+  httpStatus        Int                     @default(201)
+  rejeitada         Boolean                 @default(false)
+  createdAt         DateTime                @default(now())
+  respostaExpiraEm  DateTime
+  ator              User                    @relation(fields: [atorId], references: [id], onDelete: Restrict)
+  compra            Compra?                 @relation(fields: [compraId], references: [id], onDelete: Restrict)
+  venda             Venda?                  @relation(fields: [vendaId], references: [id], onDelete: Restrict)
+  transacao         Transacao?              @relation(fields: [transacaoId], references: [id], onDelete: Restrict)
+  perda             PerdaEstoque?           @relation(fields: [perdaId], references: [id], onDelete: Restrict)
+
+  @@unique([atorId, tipo, contexto, chave])
+  @@index([respostaExpiraEm])
+  @@unique([perdaId, tipo])
+}
+
+enum MotivoPerda {
+  PERDA_DEFINITIVA
+  AVARIA_COM_DESCARTE
+  DETERIORACAO
+}
+
+enum EstadoPerda {
+  EFETIVA
+  REVERTIDA
+}
+
+model PerdaEstoque {
+  id String @id @default(uuid())
+  compraOrigemId String?
+  compraOrigem Compra? @relation(fields: [compraOrigemId], references: [id], onDelete: Restrict)
+  pesoBruto Float
+  motivo MotivoPerda
+  justificativa String @db.VarChar(2000)
+  dataOperacional DateTime
+  usuarioResponsavelId String
+  usuarioResponsavel User @relation("PerdaAutor", fields: [usuarioResponsavelId], references: [id], onDelete: Restrict)
+  estado EstadoPerda @default(EFETIVA)
+  revisao Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  reversaoId String? @unique
+  motivoReversao String? @db.VarChar(2000)
+  revertidaPorId String?
+  revertidaPor User? @relation("PerdaReversor", fields: [revertidaPorId], references: [id], onDelete: Restrict)
+  revertidaEm DateTime?
+  intencoes IntencaoOperacional[]
+
+  @@index([compraOrigemId, estado])
+  @@index([dataOperacional, id])
+  @@index([estado, dataOperacional])
+  @@index([motivo, dataOperacional])
+}
+
+enum EstadoAcordoFinanceiro {
+  ATIVO
+  REVERTIDO
+}
+model AcordoFinanceiro {
+  id String @id @default(uuid())
+  tipo TipoTransacao
+  contraparteId String
+  saldoOriginal Decimal @db.Decimal(18, 2)
+  valorOriginal Decimal @db.Decimal(18, 2)
+  pagamentosAnteriores Decimal @db.Decimal(18, 2)
+  desconto Decimal @db.Decimal(12, 2)
+  acrescimo Decimal @db.Decimal(12, 2)
+  valorAcordado Decimal @db.Decimal(12, 2)
+  motivo String @db.VarChar(2000)
+  estado EstadoAcordoFinanceiro @default(ATIVO)
+  atorId String
+  ator User @relation("AcordoAutor", fields: [atorId], references: [id], onDelete: Restrict)
+  operadorNome String
+  revisao Int @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  revertidoEm DateTime?
+  revertidoPorId String?
+  revertidoPor User? @relation("AcordoReversor", fields: [revertidoPorId], references: [id], onDelete: Restrict)
+  motivoReversao String? @db.VarChar(2000)
+  titulo Transacao? @relation("TituloDoAcordo")
+  originais Transacao[] @relation("TitulosSubstituidos")
+  titulos AcordoTitulo[]
+  intencoes IntencaoOperacional[]
+  @@index([tipo, contraparteId, estado])
+}
+model AcordoTitulo {
+  acordoId String
+  acordo AcordoFinanceiro @relation(fields: [acordoId], references: [id], onDelete: Restrict)
+  transacaoId String
+  transacao Transacao @relation(fields: [transacaoId], references: [id], onDelete: Restrict)
+  valorOriginal Decimal @db.Decimal(12, 2)
+  pagoAnterior Decimal @db.Decimal(12, 2)
+  saldoAnterior Decimal @db.Decimal(12, 2)
+  revisaoOriginal Int
+  @@id([acordoId, transacaoId])
+  @@index([transacaoId])
+}
+
+model AuditoriaOperacional {
+  id String @id @default(uuid())
+  atorId String
+  ator User @relation(fields: [atorId], references: [id], onDelete: Restrict)
+  operadorNome String
+  entidade String @db.VarChar(40)
+  entidadeId String
+  acao String @db.VarChar(30)
+  motivo String? @db.VarChar(2000)
+  antes Json?
+  depois Json
+  resultado String @default("CONFIRMADA") @db.VarChar(20)
+  chave String? @db.VarChar(36)
+  createdAt DateTime @default(now())
+  @@index([entidade, entidadeId, createdAt])
+  @@index([atorId, createdAt])
 }

@@ -1,3 +1,4 @@
+import { bindAudit } from '../gestao/audit-context';
 import { ConflictException } from '@nestjs/common';
 import {
   Prisma,
@@ -41,6 +42,7 @@ export function assertFinancialConsistency(
   transacao: Transacao,
   pago: Prisma.Decimal,
 ) {
+  if (transacao.substituidaPorAcordoId) throw new ConflictException('Título vinculado a acordo consolidado. Utilize o acordo.');
   const expected = financialProjection(transacao.valor, pago);
   if (
     pago.lt(0) ||
@@ -64,23 +66,38 @@ export function paymentStatus(status: StatusFinanceiro): StatusPagamento {
       : StatusPagamento.PENDENTE;
 }
 
+export function isSerializationFailure(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    if (error.code === 'P2034') return true;
+    if (error.code === 'P2010') {
+      // O adapter do PostgreSQL informa o SQLSTATE de consultas diretas aninhado.
+      const adapter: unknown = error.meta?.driverAdapterError;
+      if (adapter instanceof Error) return isSerializationFailure(adapter);
+      return error.meta?.code === '40P01' || error.meta?.code === '40001';
+    }
+  }
+  // Prisma's PostgreSQL adapter can surface COMMIT/trigger failures directly,
+  // rather than wrapping them in P2034. Classify by SQLSTATE, never message text.
+  if (!(error instanceof Error) || error.name !== 'DriverAdapterError') return false;
+  const cause: unknown = error.cause;
+  return cause !== null && typeof cause === 'object' &&
+    (Reflect.get(cause, 'kind') === 'TransactionWriteConflict' || Reflect.get(cause, 'kind') === 'postgres') &&
+    (Reflect.get(cause, 'originalCode') === '40P01' || Reflect.get(cause, 'originalCode') === '40001');
+}
+
 export async function serializableTransaction<T>(
   prisma: Pick<PrismaService, '$transaction'>,
   work: (tx: Prisma.TransactionClient) => Promise<T>,
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await prisma.$transaction(work, {
+      return await prisma.$transaction(async tx => { await bindAudit(tx); return work(tx); }, {
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
       });
     } catch (error: unknown) {
-      if (
-        !(error instanceof Prisma.PrismaClientKnownRequestError) ||
-        error.code !== 'P2034'
-      )
-        throw error;
+      if (!isSerializationFailure(error)) throw error;
       if (attempt === 2)
-        throw new ConflictException('Conflito concorrente. Tente novamente.');
+        throw new ConflictException({code:'CONCORRENCIA_ESGOTADA',message:'Conflito concorrente. Tente novamente.'});
     }
   }
 }
@@ -113,6 +130,7 @@ export function summarizeTitles(
         ultimoPagamento = event.pagoEm;
     }
     if (
+      title.substituidaPorAcordoId ||
       !openFinancialStatuses.includes(title.statusFinanceiro) ||
       !new Prisma.Decimal(title.valorRestante ?? 0).gt(0)
     )

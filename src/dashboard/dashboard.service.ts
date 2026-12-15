@@ -1,3 +1,6 @@
+import { Prisma } from '@prisma/client';
+import { stockBalance, lossWeight, physicalNumber } from '../common/utils/stock-transaction';
+import { getBusinessTodayYmd, getOperationalDateRange } from '../common/utils/report-period';
 import { Injectable } from '@nestjs/common';
 
 import { StatusVenda, TipoTransacao } from '@prisma/client';
@@ -13,10 +16,13 @@ export class DashboardService {
   ////////////////////////////////////////////////////////////
 
   async getAdminDashboard() {
-    const [compras, vendas, clientes] = await Promise.all([
-      this.prisma.compra.findMany(),
+    return this.prisma.$transaction(async tx => {
+    const saldoFisico = await stockBalance(tx);
 
-      this.prisma.venda.findMany({
+    const [compras, vendas, clientes] = [
+      await tx.compra.findMany({where:{status:{not:'CANCELADA'}}}),
+
+      await tx.venda.findMany({
         where: {
           status: {
             not: StatusVenda.CANCELADA,
@@ -24,8 +30,8 @@ export class DashboardService {
         },
       }),
 
-      this.prisma.cliente.count(),
-    ]);
+      await tx.cliente.count(),
+    ];
 
     ////////////////////////////////////////////////////////////
     // FINANCEIRO
@@ -94,7 +100,9 @@ export class DashboardService {
 
       totalKgVendido,
 
-      estoqueAtual: totalKgComprado - totalKgVendido,
+      estoqueAtual: physicalNumber(saldoFisico),
+      estoqueAtualExatoKg: saldoFisico.toString(),
+      estoquePerdas: (await lossWeight(tx)).toNumber(),
 
       //////////////////////////////////////////////////////////
       // MÉDIAS
@@ -118,6 +126,8 @@ export class DashboardService {
 
       totalFrutasVendidas,
     };
+  
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   ////////////////////////////////////////////////////////////
@@ -129,9 +139,8 @@ export class DashboardService {
     // DATA OPERACIONAL
     ////////////////////////////////////////////////////////////
 
-    const hoje = new Date();
-
-    hoje.setHours(0, 0, 0, 0);
+    const hoje = getBusinessTodayYmd();
+    const intervaloHoje = getOperationalDateRange(hoje, hoje);
 
     ////////////////////////////////////////////////////////////
     // COMPRAS HOJE
@@ -139,9 +148,8 @@ export class DashboardService {
 
     const comprasHoje = await this.prisma.compra.findMany({
       where: {
-        dataCompra: {
-          gte: hoje,
-        },
+        dataCompra: intervaloHoje,
+        status: { not: 'CANCELADA' },
       },
 
       include: {
@@ -162,6 +170,7 @@ export class DashboardService {
     ////////////////////////////////////////////////////////////
 
     const todasCompras = await this.prisma.compra.findMany({
+      where: { status: { not: 'CANCELADA' } },
       include: {
         cliente: true,
 
@@ -414,9 +423,8 @@ export class DashboardService {
     // DATA OPERACIONAL
     ////////////////////////////////////////////////////////////
 
-    const hoje = new Date();
-
-    hoje.setHours(0, 0, 0, 0);
+    const hoje = getBusinessTodayYmd();
+    const intervaloHoje = getOperationalDateRange(hoje, hoje);
 
     ////////////////////////////////////////////////////////////
     // VENDAS HOJE
@@ -424,9 +432,7 @@ export class DashboardService {
 
     const vendasHoje = await this.prisma.venda.findMany({
       where: {
-        dataVenda: {
-          gte: hoje,
-        },
+        dataVenda: intervaloHoje,
 
         status: {
           not: StatusVenda.CANCELADA,
@@ -587,11 +593,15 @@ export class DashboardService {
   ////////////////////////////////////////////////////////////
 
   async getEstoqueDashboard() {
+    return this.prisma.$transaction(async tx => {
+    const saldoFisico = await stockBalance(tx);
+
     ////////////////////////////////////////////////////////////
     // COMPRAS
     ////////////////////////////////////////////////////////////
 
-    const compras = await this.prisma.compra.aggregate({
+    const compras = await tx.compra.aggregate({
+      where: { status: { not: 'CANCELADA' } },
       _sum: {
         kgBruto: true,
       },
@@ -601,7 +611,7 @@ export class DashboardService {
     // VENDAS
     ////////////////////////////////////////////////////////////
 
-    const vendas = await this.prisma.venda.aggregate({
+    const vendas = await tx.venda.aggregate({
       where: {
         status: {
           not: StatusVenda.CANCELADA,
@@ -630,8 +640,12 @@ export class DashboardService {
 
       estoqueSaida: totalVendido,
 
-      estoqueAtual: totalComprado - totalVendido,
+      estoqueAtual: physicalNumber(saldoFisico),
+      estoqueAtualExatoKg: saldoFisico.toString(),
+      estoquePerdas: (await lossWeight(tx)).toNumber(),
     };
+  
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   ////////////////////////////////////////////////////////////
@@ -643,9 +657,16 @@ export class DashboardService {
     // TRANSAÇÕES
     ////////////////////////////////////////////////////////////
 
-    const [entradas, saidas, despesasOperacionais] = await Promise.all([
+    // Acordos: o título original fica só com o que já foi pago; a obrigação
+    // consolidada responde pelo restante. Acordo revertido não entra.
+    const semDuplicidade: Prisma.TransacaoWhereInput = {
+      substituidaPorAcordoId: null,
+      NOT: { acordoOrigemId: { not: null }, statusFinanceiro: 'CANCELADO' },
+    };
+    const [entradas, saidas, despesasOperacionais, negociados] = await Promise.all([
       this.prisma.transacao.aggregate({
         where: {
+          ...semDuplicidade,
           tipo: TipoTransacao.ENTRADA,
         },
 
@@ -656,6 +677,7 @@ export class DashboardService {
 
       this.prisma.transacao.aggregate({
         where: {
+          ...semDuplicidade,
           tipo: TipoTransacao.SAIDA,
         },
 
@@ -665,15 +687,26 @@ export class DashboardService {
       }),
 
       this.prisma.despesaOperacional.findMany(),
+
+      this.prisma.transacao.findMany({
+        where: { substituidaPorAcordoId: { not: null } },
+        select: { tipo: true, valorPago: true },
+      }),
     ]);
+    const pagoAntes = (tipo: TipoTransacao) =>
+      negociados
+        .filter((t) => t.tipo === tipo)
+        .reduce((sum, t) => sum + Number(t.valorPago ?? 0), 0);
 
     ////////////////////////////////////////////////////////////
     // TOTAIS
     ////////////////////////////////////////////////////////////
 
-    const totalEntradas = Number(entradas._sum.valor ?? 0);
+    const totalEntradas =
+      Number(entradas._sum.valor ?? 0) + pagoAntes(TipoTransacao.ENTRADA);
 
-    const totalSaidas = Number(saidas._sum.valor ?? 0);
+    const totalSaidas =
+      Number(saidas._sum.valor ?? 0) + pagoAntes(TipoTransacao.SAIDA);
 
     ////////////////////////////////////////////////////////////
     // DESPESAS OPERACIONAIS

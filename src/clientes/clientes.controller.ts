@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Query,
   Get,
   Header,
   Post,
@@ -102,8 +103,8 @@ export class ClientesController {
   ////////////////////////////////////////////////////////////
 
   @Get()
-  findAll() {
-    return this.service.findAll();
+  findAll(@Query('situacao') situacao?: string) {
+    return this.service.findAll(situacao);
   }
 
   ////////////////////////////////////////////////////////////

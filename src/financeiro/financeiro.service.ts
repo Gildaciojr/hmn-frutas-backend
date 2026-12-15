@@ -1,3 +1,4 @@
+import { stockBalance, lossWeight, physicalNumber } from '../common/utils/stock-transaction';
 import {
   BadRequestException,
   ConflictException,
@@ -58,14 +59,18 @@ export class FinanceiroService {
   ////////////////////////////////////////////////////////////
 
   async resumoGeral() {
+    return this.prisma.$transaction(async tx => {
+    const saldoFisico = await stockBalance(tx);
+
     const [entradasResult, saidasResult, comprasAgg, vendasAgg] =
-      await Promise.all([
+      [
         //////////////////////////////////////////////////////////
         // ENTRADAS
         //////////////////////////////////////////////////////////
 
-        this.prisma.transacao.aggregate({
+        await tx.transacao.aggregate({
           where: {
+            substituidaPorAcordoId: null,
             tipo: TipoTransacao.ENTRADA,
             statusFinanceiro: { not: StatusFinanceiro.CANCELADO },
           },
@@ -81,8 +86,9 @@ export class FinanceiroService {
         // SAÍDAS
         //////////////////////////////////////////////////////////
 
-        this.prisma.transacao.aggregate({
+        await tx.transacao.aggregate({
           where: {
+            substituidaPorAcordoId: null,
             tipo: TipoTransacao.SAIDA,
             statusFinanceiro: { not: StatusFinanceiro.CANCELADO },
           },
@@ -98,7 +104,7 @@ export class FinanceiroService {
         // COMPRAS
         //////////////////////////////////////////////////////////
 
-        this.prisma.compra.aggregate({
+        await tx.compra.aggregate({
           where: { status: { not: StatusCompra.CANCELADA } },
           _sum: {
             valorTotal: true,
@@ -119,7 +125,7 @@ export class FinanceiroService {
         // VENDAS
         //////////////////////////////////////////////////////////
 
-        this.prisma.venda.aggregate({
+        await tx.venda.aggregate({
           where: {
             status: {
               not: StatusVenda.CANCELADA,
@@ -138,45 +144,49 @@ export class FinanceiroService {
 
           _count: true,
         }),
-      ]);
+      ];
 
     ////////////////////////////////////////////////////////////
     // FINANCEIRO
     ////////////////////////////////////////////////////////////
 
-    const [recebido, pago, receber, pagar] = await Promise.all([
-      this.prisma.pagamentoTransacao.aggregate({
+    const [recebido, pago, receber, pagar] = [
+      await tx.pagamentoTransacao.aggregate({
         where: { transacao: { tipo: TipoTransacao.ENTRADA } },
         _sum: { valor: true },
       }),
-      this.prisma.pagamentoTransacao.aggregate({
+      await tx.pagamentoTransacao.aggregate({
         where: { transacao: { tipo: TipoTransacao.SAIDA } },
         _sum: { valor: true },
       }),
-      this.prisma.transacao.aggregate({
+      await tx.transacao.aggregate({
         where: {
+          substituidaPorAcordoId: null,
           tipo: TipoTransacao.ENTRADA,
           statusFinanceiro: { in: openFinancialStatuses },
           valorRestante: { gt: 0 },
         },
         _sum: { valorRestante: true },
       }),
-      this.prisma.transacao.aggregate({
+      await tx.transacao.aggregate({
         where: {
+          substituidaPorAcordoId: null,
           tipo: TipoTransacao.SAIDA,
           statusFinanceiro: { in: openFinancialStatuses },
           valorRestante: { gt: 0 },
         },
         _sum: { valorRestante: true },
       }),
-    ]);
+    ];
     const totalRecebido = Number(recebido._sum.valor ?? 0);
     const totalPago = Number(pago._sum.valor ?? 0);
     const totalAReceber = Number(receber._sum.valorRestante ?? 0);
     const totalAPagar = Number(pagar._sum.valorRestante ?? 0);
-    const totalEntradas = Number(entradasResult._sum.valor ?? 0);
+    const originaisAcordados = await tx.transacao.findMany({ where: { substituidaPorAcordoId: { not: null } }, select: { tipo: true, valorPago: true } });
+    const pagosAnteriores = (tipo: TipoTransacao) => originaisAcordados.filter(t => t.tipo === tipo).reduce((sum, t) => sum.add(t.valorPago ?? 0), new Prisma.Decimal(0)).toNumber();
+    const totalEntradas = Number(entradasResult._sum.valor ?? 0) + pagosAnteriores(TipoTransacao.ENTRADA);
 
-    const totalSaidas = Number(saidasResult._sum.valor ?? 0);
+    const totalSaidas = Number(saidasResult._sum.valor ?? 0) + pagosAnteriores(TipoTransacao.SAIDA);
 
     ////////////////////////////////////////////////////////////
     // ESTOQUE REAL
@@ -264,7 +274,9 @@ export class FinanceiroService {
 
       totalKgVendido,
 
-      estoqueAtualKg: totalKgComprado - totalKgVendido,
+      estoqueAtualKg: physicalNumber(saldoFisico),
+      estoqueAtualExatoKg: saldoFisico.toString(),
+      totalKgPerdido: (await lossWeight(tx)).toNumber(),
 
       //////////////////////////////////////////////////////////
       // OPERACIONAL
@@ -286,6 +298,8 @@ export class FinanceiroService {
 
       totalSaidasLancamentos: saidasResult._count,
     };
+  
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   ////////////////////////////////////////////////////////////
@@ -616,6 +630,7 @@ export class FinanceiroService {
 
         this.prisma.transacao.aggregate({
           where: {
+            substituidaPorAcordoId: null,
             clienteId,
 
             tipo: TipoTransacao.ENTRADA,
@@ -632,6 +647,7 @@ export class FinanceiroService {
 
         this.prisma.transacao.aggregate({
           where: {
+            substituidaPorAcordoId: null,
             clienteId,
 
             tipo: TipoTransacao.SAIDA,
@@ -714,9 +730,9 @@ export class FinanceiroService {
     // TOTAIS
     ////////////////////////////////////////////////////////////
 
-    const totalEntradas = Number(entradasResult._sum.valor ?? 0);
+    const totalEntradas = Number(entradasResult._sum.valor ?? 0) + transacoes.filter(t => t.substituidaPorAcordoId && t.tipo === TipoTransacao.ENTRADA).reduce((sum,t)=>sum.add(t.valorPago ?? 0), new Prisma.Decimal(0)).toNumber();
 
-    const totalSaidas = Number(saidasResult._sum.valor ?? 0);
+    const totalSaidas = Number(saidasResult._sum.valor ?? 0) + transacoes.filter(t => t.substituidaPorAcordoId && t.tipo === TipoTransacao.SAIDA).reduce((sum,t)=>sum.add(t.valorPago ?? 0), new Prisma.Decimal(0)).toNumber();
 
     ////////////////////////////////////////////////////////////
     // TOTAL PAGO
@@ -799,6 +815,10 @@ export class FinanceiroService {
         ////////////////////////////////////////////////////////
 
         id: transacao.id,
+        acordoOrigemId: transacao.acordoOrigemId,
+        substituidaPorAcordoId: transacao.substituidaPorAcordoId,
+        revisao: transacao.revisao,
+        updatedAt: transacao.updatedAt,
 
         tipo: transacao.tipo,
 
@@ -1018,6 +1038,10 @@ export class FinanceiroService {
         ////////////////////////////////////////////////////////
 
         id: transacao.id,
+        acordoOrigemId: transacao.acordoOrigemId,
+        substituidaPorAcordoId: transacao.substituidaPorAcordoId,
+        revisao: transacao.revisao,
+        updatedAt: transacao.updatedAt,
 
         tipo: transacao.tipo,
 
@@ -1167,6 +1191,10 @@ export class FinanceiroService {
 
       transacao: {
         id: transacao.id,
+        acordoOrigemId: transacao.acordoOrigemId,
+        substituidaPorAcordoId: transacao.substituidaPorAcordoId,
+        revisao: transacao.revisao,
+        updatedAt: transacao.updatedAt,
 
         tipo: transacao.tipo,
 
@@ -1249,6 +1277,7 @@ export class FinanceiroService {
           in: openFinancialStatuses,
         },
         valorRestante: { gt: 0 },
+        substituidaPorAcordoId: null,
       },
 
       include: {
@@ -1274,6 +1303,10 @@ export class FinanceiroService {
       //////////////////////////////////////////////////////////
 
       id: transacao.id,
+        acordoOrigemId: transacao.acordoOrigemId,
+        substituidaPorAcordoId: transacao.substituidaPorAcordoId,
+        revisao: transacao.revisao,
+      updatedAt: transacao.updatedAt,
 
       tipo: transacao.tipo,
 
@@ -1347,6 +1380,7 @@ export class FinanceiroService {
           in: openFinancialStatuses,
         },
         valorRestante: { gt: 0 },
+        substituidaPorAcordoId: null,
       },
 
       include: {
@@ -1374,6 +1408,10 @@ export class FinanceiroService {
       //////////////////////////////////////////////////////////
 
       id: transacao.id,
+        acordoOrigemId: transacao.acordoOrigemId,
+        substituidaPorAcordoId: transacao.substituidaPorAcordoId,
+        revisao: transacao.revisao,
+      updatedAt: transacao.updatedAt,
 
       tipo: transacao.tipo,
 
@@ -1473,11 +1511,15 @@ export class FinanceiroService {
       throw new BadRequestException('Instante de pagamento inválido');
   }
 
-  private async applyPayment(
+  async applyPayment(
     tx: Prisma.TransactionClient,
     transacao: Prisma.TransacaoGetPayload<Record<string, never>>,
     data: RegistrarPagamentoDto,
+    pagamentoDoAcordo = false,
   ) {
+    this.validatePayment(data);
+    if (transacao.substituidaPorAcordoId) throw new ConflictException('Título vinculado a acordo consolidado. Registre o pagamento no acordo.');
+    if (transacao.acordoOrigemId && !pagamentoDoAcordo) throw new ConflictException('Use o comando idempotente de pagamento do acordo.');
     if (transacao.vendaId && transacao.tipo !== TipoTransacao.ENTRADA)
       throw new ConflictException('Título de venda deve ser ENTRADA');
     if (transacao.statusFinanceiro === StatusFinanceiro.CANCELADO)
@@ -1906,9 +1948,11 @@ export class FinanceiroService {
       const titles = await tx.transacao.findMany({
         where: {
           fornecedorId,
+          acordoOrigemId: null,
           tipo: TipoTransacao.SAIDA,
           statusFinanceiro: { in: openFinancialStatuses },
           valorRestante: { gt: 0 },
+          substituidaPorAcordoId: null,
         },
         orderBy: financialDueOrder,
       });

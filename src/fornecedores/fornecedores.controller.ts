@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Query,
   Get,
   Param,
   Patch,
@@ -61,8 +62,8 @@ export class FornecedoresController {
   ////////////////////////////////////////////////////////////
 
   @Get()
-  findAll() {
-    return this.service.findAll();
+  findAll(@Query('situacao') situacao?: string) {
+    return this.service.findAll(situacao);
   }
 
   ////////////////////////////////////////////////////////////
@@ -158,8 +159,9 @@ export class FornecedoresController {
   fazendasFornecedor(
     @Param('id')
     fornecedorId: string,
+    @Query('situacao') situacao?: string,
   ) {
-    return this.service.fazendasFornecedor(fornecedorId);
+    return this.service.fazendasFornecedor(fornecedorId, situacao);
   }
 
   ////////////////////////////////////////////////////////////

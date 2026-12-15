@@ -1,3 +1,12 @@
+import { auditContext, requireAuditReason } from '../gestao/audit-context';
+import { withOperationalIntention } from '../common/utils/operational-intention';
+import { DuplicateDocumentRejection } from '../common/utils/intention-rejection';
+import { DocumentKind, reserveDocumentNumber } from '../common/utils/document-number';
+import type { VersaoEsperadaDto } from '../common/dto/versao-esperada.dto';
+import { createWithIntention, type CreationIntent } from '../common/utils/operational-intention';
+import { TipoIntencaoOperacional } from '@prisma/client';
+import { assertExpectedVersion, type HttpMutationContext } from '../common/utils/operational-version';
+import { assertSaleStock, assertStockTransition, assertUnchangedOrigin, originBalance, stockTransaction } from '../common/utils/stock-transaction';
 import {
   BadRequestException,
   ConflictException,
@@ -27,6 +36,8 @@ import { CreateVendaDto } from './dto/create-venda.dto';
 
 import { SearchVendaDto } from './dto/search-venda.dto';
 import { UpdateVendaDto } from './dto/update-venda.dto';
+import { commercialValue, ConfirmacaoComercial } from '../common/utils/commercial-confirmation';
+import { assertDerivedValue, assertFiniteValue, assertFruitCount, assertMoney, assertPrice, assertNumericFields, assertDecimalInputs } from '../common/utils/operational-values';
 import {
   getBusinessTodayYmd,
   getOperationalDateRange,
@@ -83,6 +94,7 @@ export class VendasService {
               id: true,
               clienteId: true,
               clienteNomeSnapshot: true,
+              transacoes: true,
               cliente: { select: { id: true, nome: true } },
               dataVenda: true,
               numeroPedido: true,
@@ -154,7 +166,16 @@ export class VendasService {
       id: string;
       nome: string;
     },
+      intent?: CreationIntent,
   ): Promise<Venda> {
+    this.assertPagamentoPendente(data);
+    return createWithIntention(this.prisma, usuario.id, TipoIntencaoOperacional.VENDA_CRIAR, data, intent, async (tx) => {
+      const venda = await this.createInTransaction(tx, data, usuario);
+      return intent ? tx.venda.findUniqueOrThrow({ where: { id: venda.id } }) : venda;
+    });
+  }
+
+  assertPagamentoPendente(data: CreateVendaDto): void {
     if (
       data.statusPagamento !== undefined &&
       data.statusPagamento !== StatusPagamento.PENDENTE
@@ -163,7 +184,14 @@ export class VendasService {
         'Registre o recebimento pelo fluxo financeiro de pagamento',
       );
     }
-    return this.prisma.$transaction(async (tx) => {
+  }
+
+  /** Regras da venda dentro de uma transação já aberta (venda avulsa/vinculada ou com compra). */
+  async createInTransaction(
+    tx: Prisma.TransactionClient,
+    data: CreateVendaDto,
+    usuario: { id: string; nome: string },
+  ): Promise<Venda> {
       ////////////////////////////////////////////////////////
       // CLIENTE
       ////////////////////////////////////////////////////////
@@ -183,6 +211,7 @@ export class VendasService {
             })
           : null;
 
+      if (cliente?.ativo === false) throw new BadRequestException("Cliente inativo não pode ser utilizado em nova venda.");
       if (data.clienteId !== undefined && !cliente) {
         throw new NotFoundException('Cliente não encontrado');
       }
@@ -229,51 +258,7 @@ export class VendasService {
       // ESTOQUE REAL
       ////////////////////////////////////////////////////////
 
-      const [totalComprado, totalVendido] = await Promise.all([
-        //////////////////////////////////////////////////////
-        // ENTRADA ESTOQUE
-        //////////////////////////////////////////////////////
-
-        tx.compra.aggregate({
-          _sum: {
-            kgBruto: true,
-          },
-        }),
-
-        //////////////////////////////////////////////////////
-        // SAÍDA ESTOQUE
-        //////////////////////////////////////////////////////
-
-        tx.venda.aggregate({
-          where: {
-            status: {
-              not: StatusVenda.CANCELADA,
-            },
-          },
-
-          _sum: {
-            pesoBruto: true,
-          },
-        }),
-      ]);
-
-      ////////////////////////////////////////////////////////
-      // ESTOQUE DISPONÍVEL
-      ////////////////////////////////////////////////////////
-
-      const estoqueDisponivel =
-        Number(totalComprado._sum.kgBruto ?? 0) -
-        Number(totalVendido._sum.pesoBruto ?? 0);
-
-      ////////////////////////////////////////////////////////
-      // VALIDA ESTOQUE
-      ////////////////////////////////////////////////////////
-
-      if (data.pesoBruto > estoqueDisponivel) {
-        throw new BadRequestException(
-          `Estoque insuficiente. Disponível: ${estoqueDisponivel.toFixed(2)} kg`,
-        );
-      }
+      await assertSaleStock(tx, compraOrigem, data.pesoBruto);
 
       ////////////////////////////////////////////////////////
       // PESAGEM
@@ -287,10 +272,10 @@ export class VendasService {
       // PESO LÍQUIDO
       ////////////////////////////////////////////////////////
 
-      const pesoLiquido =
-        data.pesoLiquido !== undefined
-          ? Number(data.pesoLiquido)
-          : pesoBruto - pesoDesconto;
+      const pesoLiquido = pesoBruto - pesoDesconto;
+      if (pesoLiquido <= 0) throw new BadRequestException('Peso líquido inválido');
+      assertDerivedValue(data.pesoLiquido, pesoLiquido, 'Peso líquido');
+      assertDerivedValue(data.quantidadeKg, pesoLiquido, 'Quantidade KG');
 
       ////////////////////////////////////////////////////////
       // QUANTIDADE KG (COMPATIBILIDADE)
@@ -302,12 +287,13 @@ export class VendasService {
       // MÉDIA
       ////////////////////////////////////////////////////////
 
-      const mediaFruta =
-        data.mediaFruta !== undefined
-          ? Number(Number(data.mediaFruta).toFixed(1))
-          : data.quantidadeFrutas && data.quantidadeFrutas > 0
+      const mediaFruta = data.quantidadeFrutas && data.quantidadeFrutas > 0
             ? Number((pesoBruto / data.quantidadeFrutas).toFixed(1))
             : null;
+      if (data.mediaFruta !== undefined && mediaFruta === null) {
+        throw new BadRequestException('Informe a quantidade de frutas para calcular a média');
+      }
+      if (mediaFruta !== null) assertDerivedValue(data.mediaFruta, mediaFruta, 'Média da fruta');
 
       ////////////////////////////////////////////////////////
       // PREÇO MELANCIA
@@ -319,10 +305,12 @@ export class VendasService {
       // VALOR MELANCIA
       ////////////////////////////////////////////////////////
 
-      const valorMelancia =
-        data.valorMelancia !== undefined
-          ? new Prisma.Decimal(data.valorMelancia)
-          : new Prisma.Decimal(pesoLiquido).mul(precoMelancia);
+      const valorMelancia = commercialValue({
+        confirmation: data.confirmacaoComercial,
+        calculated: new Prisma.Decimal(pesoLiquido).mul(precoMelancia),
+        supplied: data.valorMelancia,
+        changed: false,
+      });
 
       ////////////////////////////////////////////////////////
       // FRETE
@@ -337,7 +325,15 @@ export class VendasService {
       // TOTAL
       ////////////////////////////////////////////////////////
 
-      const valorTotal = valorMelancia.sub(freteTotal);
+      // Frete e ICMS/outros informados nesta venda são descontados do total a receber.
+      // O ICMS da compra de origem não é herdado: já foi descontado na própria compra.
+      const icmsVenda = new Prisma.Decimal(data.icmsOutros ?? 0);
+      const valorTotal = valorMelancia.sub(freteTotal).sub(icmsVenda);
+      assertPrice(precoMelancia);
+      assertMoney(valorMelancia, 'Valor da melancia', true);
+      assertMoney(freteTotal, 'Frete');
+      assertMoney(valorTotal, 'Valor total', true);
+      assertDerivedValue(data.valorTotal, valorTotal, 'Valor total', true);
 
       ////////////////////////////////////////////////////////
       // COMPATIBILIDADE LEGADA
@@ -391,25 +387,21 @@ export class VendasService {
         data.numeroRomaneio,
       );
 
-      this.validarNumerosManuaisComCompraOrigem(
-        compraOrigemNumeroFolha,
-        numeroPedidoManual,
-        numeroRomaneioManual,
-      );
+      
 
       const numeroPedido =
-        compraOrigemNumeroFolha ??
-        numeroPedidoManual ??
-        (await this.gerarNumeroPedido(tx));
+        numeroPedidoManual !== null
+          ? await reserveDocumentNumber(tx, DocumentKind.PEDIDO, numeroPedidoManual)
+          : await this.gerarNumeroPedido(tx);
 
       ////////////////////////////////////////////////////////
       // ROMANEIO INTERNO
       ////////////////////////////////////////////////////////
 
       const numeroRomaneio =
-        compraOrigemNumeroFolha ??
-        numeroRomaneioManual ??
-        (await this.gerarNumeroRomaneio(tx));
+        numeroRomaneioManual !== null
+          ? await reserveDocumentNumber(tx, DocumentKind.ROMANEIO, numeroRomaneioManual)
+          : await this.gerarNumeroRomaneio(tx);
 
       await this.validarNumeroPedidoDisponivel(tx, numeroPedido);
 
@@ -429,8 +421,6 @@ export class VendasService {
         compraOrigem?.qualidadeFruta !== undefined
           ? String(compraOrigem.qualidadeFruta)
           : data.qualidade;
-
-      const icmsOutrosOrigem = compraOrigem?.icmsOutros ?? icmsOutros;
 
       const telefoneVenda = data.telefone?.trim() || cliente?.telefone || null;
 
@@ -558,7 +548,9 @@ export class VendasService {
 
             descontoValor,
 
-            icmsOutros: icmsOutrosOrigem,
+            icmsOutros,
+
+            icmsNoCalculo: true,
 
             valorMelancia,
 
@@ -645,12 +637,12 @@ export class VendasService {
           // VENCIMENTO
           //////////////////////////////////////////////////////
 
-          vencimento: data.dataVenda ? new Date(data.dataVenda) : new Date(),
+          // Opcional: só fica registrado quando o usuário informa.
+          vencimento: data.vencimento ? parseOperationalDate(data.vencimento) : null,
         },
       });
 
       return venda;
-    });
   }
 
   ////////////////////////////////////////////////////////////
@@ -848,6 +840,11 @@ export class VendasService {
   ////////////////////////////////////////////////////////////
 
   private validarVenda(data: CreateVendaDto): void {
+    this.validarNumeros(data);
+    assertFiniteValue(data.pesoBruto, 'Peso bruto');
+    assertFiniteValue(data.pesoDesconto ?? 0, 'Peso desconto');
+    assertFiniteValue(data.precoMelancia, 'Preço da melancia');
+    if (data.quantidadeFrutas !== undefined) assertFruitCount(data.quantidadeFrutas);
     if (!data.pesoBruto || data.pesoBruto <= 0) {
       throw new BadRequestException('Peso bruto inválido');
     }
@@ -867,6 +864,16 @@ export class VendasService {
 
   private normalizarNumeroPedido(numeroPedido?: string | null): string | null {
     return this.normalizarNumeroOperacional(numeroPedido, 'pedido');
+  }
+
+  private validarNumeros(data: UpdateVendaDto): void {
+    assertDecimalInputs(data, [
+      { field: 'precoMelancia', precision: 10, minimum: 0.01 }, { field: 'valorPorKg', precision: 10, minimum: 0.01 },
+      ...['precoMercado', 'precoFrete', 'precoFinal', 'descontoFruta', 'descontoValor', 'icmsOutros'].map((field): { field: string; precision: 10; minimum: number } => ({ field, precision: 10, minimum: 0 })),
+      ...['valorMelancia', 'freteTotal', 'valorTotal'].map((field): { field: string; precision: 12; minimum: number } => ({ field, precision: 12, minimum: 0 })),
+    ]);
+    assertNumericFields(data, ['pesoBruto', 'pesoDesconto', 'pesoLiquido', 'quantidadeKg', 'quantidadeFrutas',
+      'mediaFruta', 'precoMelancia', 'valorMelancia', 'freteTotal', 'valorTotal', 'icmsOutros']);
   }
 
   private normalizarNumeroRomaneio(
@@ -912,33 +919,7 @@ export class VendasService {
       : 'Número do romaneio deve conter somente números';
   }
 
-  private validarNumerosManuaisComCompraOrigem(
-    compraOrigemNumeroFolha: string | null,
-    numeroPedidoManual: string | null,
-    numeroRomaneioManual: string | null,
-  ): void {
-    if (!compraOrigemNumeroFolha) {
-      return;
-    }
-
-    if (
-      numeroPedidoManual !== null &&
-      numeroPedidoManual !== compraOrigemNumeroFolha
-    ) {
-      throw new BadRequestException(
-        'Número do pedido deve ser igual à folha da compra de origem',
-      );
-    }
-
-    if (
-      numeroRomaneioManual !== null &&
-      numeroRomaneioManual !== compraOrigemNumeroFolha
-    ) {
-      throw new BadRequestException(
-        'Número do romaneio deve ser igual à folha da compra de origem',
-      );
-    }
-  }
+  
 
   private async validarNumeroPedidoDisponivel(
     tx: Prisma.TransactionClient,
@@ -963,7 +944,7 @@ export class VendasService {
     });
 
     if (vendaExistente) {
-      throw new ConflictException('Número do pedido já existe');
+      throw new DuplicateDocumentRejection('Número do pedido já existe');
     }
   }
 
@@ -990,7 +971,7 @@ export class VendasService {
     });
 
     if (vendaExistente) {
-      throw new ConflictException('Número do romaneio já existe');
+      throw new DuplicateDocumentRejection('Número do romaneio já existe');
     }
   }
 
@@ -1005,11 +986,11 @@ export class VendasService {
     }
 
     if (this.erroUnicoContemCampo(error, 'numeroPedido')) {
-      throw new ConflictException('Número do pedido já existe');
+      throw new DuplicateDocumentRejection('Número do pedido já existe');
     }
 
     if (this.erroUnicoContemCampo(error, 'numeroRomaneio')) {
-      throw new ConflictException('Número do romaneio já existe');
+      throw new DuplicateDocumentRejection('Número do romaneio já existe');
     }
   }
 
@@ -1035,35 +1016,7 @@ export class VendasService {
   private async gerarNumeroPedido(
     tx: Prisma.TransactionClient,
   ): Promise<string> {
-    const vendas = await tx.venda.findMany({
-      where: {
-        numeroPedido: {
-          not: null,
-        },
-      },
-
-      select: {
-        numeroPedido: true,
-      },
-    });
-
-    let maiorNumero = 0n;
-
-    for (const venda of vendas) {
-      const numeroPedido = venda.numeroPedido?.trim();
-
-      if (!numeroPedido || !/^\d+$/.test(numeroPedido)) {
-        continue;
-      }
-
-      const numero = BigInt(numeroPedido);
-
-      if (numero > maiorNumero) {
-        maiorNumero = numero;
-      }
-    }
-
-    return (maiorNumero + 1n).toString().padStart(6, '0');
+    return reserveDocumentNumber(tx, DocumentKind.PEDIDO);
   }
 
   ////////////////////////////////////////////////////////////
@@ -1073,42 +1026,15 @@ export class VendasService {
   private async gerarNumeroRomaneio(
     tx: Prisma.TransactionClient,
   ): Promise<string> {
-    const vendas = await tx.venda.findMany({
-      where: {
-        numeroRomaneio: {
-          not: null,
-        },
-      },
-
-      select: {
-        numeroRomaneio: true,
-      },
-    });
-
-    let maiorNumero = 0n;
-
-    for (const venda of vendas) {
-      const numeroRomaneio = venda.numeroRomaneio?.trim();
-
-      if (!numeroRomaneio || !/^\d+$/.test(numeroRomaneio)) {
-        continue;
-      }
-
-      const numero = BigInt(numeroRomaneio);
-
-      if (numero > maiorNumero) {
-        maiorNumero = numero;
-      }
-    }
-
-    return (maiorNumero + 1n).toString().padStart(6, '0');
+    return reserveDocumentNumber(tx, DocumentKind.ROMANEIO);
   }
 
   ////////////////////////////////////////////////////////////
   // UPDATE
   ////////////////////////////////////////////////////////////
 
-  async update(id: string, data: UpdateVendaDto): Promise<Venda> {
+  async update(id: string, data: UpdateVendaDto, http?: HttpMutationContext): Promise<Venda> {
+    this.validarNumeros(data);
     if (
       data.statusPagamento !== undefined &&
       data.statusPagamento !== StatusPagamento.PENDENTE
@@ -1116,7 +1042,8 @@ export class VendasService {
       throw new ConflictException(
         'Registre o recebimento pelo fluxo financeiro de pagamento',
       );
-    return serializableTransaction(this.prisma, async (tx): Promise<Venda> => {
+    return stockTransaction(this.prisma, async (tx): Promise<Venda> => {
+      if (http?.requireVersion) await assertExpectedVersion(tx, 'VENDA', id, data.versaoEsperada);
       const venda = await tx.venda.findUnique({
         where: {
           id,
@@ -1139,6 +1066,8 @@ export class VendasService {
         throw new NotFoundException('Venda não encontrada');
       }
 
+      assertUnchangedOrigin(data.compraOrigemId, venda.compraOrigemId);
+
       if (venda.status === StatusVenda.CANCELADA) {
         throw new BadRequestException('Venda cancelada não pode ser editada');
       }
@@ -1148,6 +1077,7 @@ export class VendasService {
       }
 
       const transacao = venda.transacoes[0];
+      if (venda.transacoes.some((t) => t.substituidaPorAcordoId)) throw new ConflictException('Operação vinculada a acordo consolidado. A edição não pode alterar seus títulos.');
 
       if (!transacao) {
         throw new BadRequestException(
@@ -1189,6 +1119,8 @@ export class VendasService {
             })
           : null;
 
+      if (cliente?.ativo === false && clienteId !== venda.clienteId) throw new BadRequestException('Novo cliente está inativo.');
+      if (clienteId !== venda.clienteId) requireAuditReason();
       if (clienteId !== null && !cliente) {
         throw new NotFoundException('Cliente não encontrado');
       }
@@ -1207,6 +1139,9 @@ export class VendasService {
 
       const pesoDesconto = data.pesoDesconto ?? venda.pesoDesconto ?? 0;
 
+      assertFiniteValue(pesoBruto, 'Peso bruto');
+      assertFiniteValue(pesoDesconto, 'Peso desconto');
+
       if (pesoBruto <= 0) {
         throw new BadRequestException('Peso bruto inválido');
       }
@@ -1215,10 +1150,12 @@ export class VendasService {
         throw new BadRequestException('Peso desconto inválido');
       }
 
-      const pesoLiquido =
-        data.pesoLiquido !== undefined
-          ? Number(data.pesoLiquido)
-          : pesoBruto - pesoDesconto;
+      const pesagemAlterada = pesoBruto !== venda.pesoBruto || pesoDesconto !== venda.pesoDesconto;
+      const recalcularPesagem = pesagemAlterada || data.confirmacaoComercial === ConfirmacaoComercial.RECALCULAR;
+      const pesoLiquido = recalcularPesagem ? pesoBruto - pesoDesconto : venda.pesoLiquido;
+      if (pesoDesconto >= pesoBruto) throw new BadRequestException('Peso desconto deve ser menor que o bruto');
+      assertDerivedValue(data.pesoLiquido, pesoLiquido, 'Peso líquido');
+      assertDerivedValue(data.quantidadeKg, pesoLiquido, 'Quantidade KG');
 
       if (pesoLiquido <= 0) {
         throw new BadRequestException('Peso líquido inválido');
@@ -1227,29 +1164,29 @@ export class VendasService {
       const quantidadeFrutas =
         data.quantidadeFrutas ?? venda.quantidadeFrutas ?? undefined;
 
+      if (quantidadeFrutas !== undefined) assertFruitCount(quantidadeFrutas);
+
       if (quantidadeFrutas !== undefined && quantidadeFrutas <= 0) {
         throw new BadRequestException('Quantidade de frutas inválida');
       }
 
-      const mediaFruta =
-        data.mediaFruta !== undefined
-          ? Number(Number(data.mediaFruta).toFixed(1))
+      const mediaFruta = !recalcularPesagem && quantidadeFrutas === (venda.quantidadeFrutas ?? undefined)
+          ? venda.mediaFruta
           : quantidadeFrutas && quantidadeFrutas > 0
             ? Number((pesoBruto / quantidadeFrutas).toFixed(1))
             : null;
+      if (data.mediaFruta !== undefined && mediaFruta === null) {
+        throw new BadRequestException('Informe a quantidade de frutas para calcular a média');
+      }
+      if (mediaFruta !== null) assertDerivedValue(data.mediaFruta, mediaFruta, 'Média da fruta');
 
       const precoMelancia = new Prisma.Decimal(
-        data.precoMelancia ?? Number(venda.precoMelancia),
+        data.precoMelancia ?? venda.precoMelancia,
       );
 
       if (precoMelancia.lte(0)) {
         throw new BadRequestException('Preço da melancia inválido');
       }
-
-      const valorMelancia =
-        data.valorMelancia !== undefined
-          ? new Prisma.Decimal(data.valorMelancia)
-          : new Prisma.Decimal(pesoLiquido).mul(precoMelancia);
 
       const freteTotal =
         data.freteTotal !== undefined
@@ -1260,48 +1197,38 @@ export class VendasService {
         throw new BadRequestException('Frete inválido');
       }
 
-      const valorTotal =
-        data.valorTotal !== undefined
-          ? new Prisma.Decimal(data.valorTotal)
-          : valorMelancia.sub(freteTotal);
+      const baseAlterada = pesagemAlterada || !precoMelancia.eq(venda.precoMelancia) ||
+        !freteTotal.eq(venda.freteTotal ?? 0) ||
+        quantidadeFrutas !== (venda.quantidadeFrutas ?? undefined);
+      const auxiliaresAlterados = (["precoMercado", "precoFrete", "precoFinal", "descontoFruta", "descontoValor", "icmsOutros"] as const).some(field => data[field] !== undefined && !new Prisma.Decimal(data[field]!).eq(venda[field] ?? 0));
+      const valorMelancia = commercialValue({
+        confirmation: data.confirmacaoComercial,
+        previous: venda.valorMelancia,
+        calculated: new Prisma.Decimal(pesoLiquido).mul(precoMelancia),
+        supplied: data.valorMelancia,
+        changed: baseAlterada || auxiliaresAlterados,
+      });
+      const preserveCommercial = !baseAlterada && !auxiliaresAlterados && data.confirmacaoComercial === undefined;
+      if (!preserveCommercial && !transacao.valor.eq(venda.valorTotal)) {
+        throw new ConflictException('Divergência entre venda e título. Conciliação individual autorizada necessária antes de alterar valores.');
+      }
+      const dataVendaAlterada = data.dataVenda !== undefined && data.dataVenda.slice(0, 10) !== venda.dataVenda.toISOString().slice(0, 10);
+      const icmsAlterado = data.icmsOutros !== undefined && !new Prisma.Decimal(data.icmsOutros).eq(venda.icmsOutros ?? 0);
+      const aplicaIcms = venda.icmsNoCalculo || icmsAlterado;
+      const icmsVenda = new Prisma.Decimal(aplicaIcms ? data.icmsOutros ?? venda.icmsOutros ?? 0 : 0);
+      const valorTotal = preserveCommercial ? venda.valorTotal : valorMelancia.sub(freteTotal).sub(icmsVenda);
+      assertDerivedValue(data.valorTotal, valorTotal, 'Valor total', true);
+
+      assertPrice(precoMelancia);
+      assertMoney(valorMelancia, 'Valor da melancia', true);
+      assertMoney(freteTotal, 'Frete');
+      assertMoney(valorTotal, 'Valor total', true);
 
       if (valorTotal.lte(0)) {
         throw new BadRequestException('Valor total inválido');
       }
 
-      const [totalComprado, totalVendido] = await Promise.all([
-        tx.compra.aggregate({
-          _sum: {
-            kgBruto: true,
-          },
-        }),
-
-        tx.venda.aggregate({
-          where: {
-            status: {
-              not: StatusVenda.CANCELADA,
-            },
-          },
-
-          _sum: {
-            pesoBruto: true,
-          },
-        }),
-      ]);
-
-      const estoqueDisponivel =
-        Number(totalComprado._sum.kgBruto ?? 0) -
-        Number(totalVendido._sum.pesoBruto ?? 0);
-
-      const estoqueDisponivelReal = estoqueDisponivel + venda.pesoBruto;
-
-      if (pesoBruto > estoqueDisponivelReal) {
-        throw new BadRequestException(
-          `Estoque insuficiente. Disponível: ${estoqueDisponivelReal.toFixed(
-            2,
-          )} kg`,
-        );
-      }
+      await assertSaleStock(tx, venda.compraOrigem, pesoBruto, venda);
 
       const telefoneVenda =
         data.telefone?.trim() || cliente?.telefone || venda.telefone || null;
@@ -1333,16 +1260,7 @@ export class VendasService {
         throw new BadRequestException('Número do romaneio inválido');
       }
 
-      if (venda.compraOrigemId) {
-        const compraOrigemNumeroFolha =
-          venda.compraOrigem?.numeroFolha ?? venda.compraOrigemNumeroFolha;
 
-        this.validarNumerosManuaisComCompraOrigem(
-          compraOrigemNumeroFolha,
-          data.numeroPedido !== undefined ? numeroPedido : null,
-          data.numeroRomaneio !== undefined ? numeroRomaneio : null,
-        );
-      }
 
       await this.validarNumeroPedidoDisponivel(tx, numeroPedido, venda.id);
 
@@ -1365,7 +1283,7 @@ export class VendasService {
 
             clienteEnderecoSnapshot: cliente?.endereco ?? null,
 
-            dataVenda: data.dataVenda
+            dataVenda: dataVendaAlterada && data.dataVenda
               ? new Date(data.dataVenda)
               : venda.dataVenda,
 
@@ -1404,7 +1322,7 @@ export class VendasService {
 
             pesoLiquido,
 
-            quantidadeKg: pesoLiquido,
+            quantidadeKg: recalcularPesagem ? pesoLiquido : venda.quantidadeKg,
 
             quantidadeFrutas,
 
@@ -1424,7 +1342,7 @@ export class VendasService {
                 ? new Prisma.Decimal(data.precoFrete)
                 : venda.precoFrete,
 
-            valorPorKg: precoMelancia,
+            valorPorKg: baseAlterada || data.confirmacaoComercial === ConfirmacaoComercial.RECALCULAR ? precoMelancia : venda.valorPorKg,
 
             precoFinal:
               data.precoFinal !== undefined
@@ -1448,11 +1366,12 @@ export class VendasService {
 
             valorMelancia,
 
-            freteTotal,
+            freteTotal: baseAlterada ? freteTotal : venda.freteTotal,
+            icmsNoCalculo: aplicaIcms,
 
             valorTotal,
 
-            statusPagamento: StatusPagamento.PENDENTE,
+            statusPagamento: preserveCommercial ? venda.statusPagamento : StatusPagamento.PENDENTE,
 
             observacoes: data.observacoes ?? venda.observacoes,
           },
@@ -1463,27 +1382,29 @@ export class VendasService {
           throw error;
         });
 
-      await tx.transacao.update({
+      // Vencimento informado prevalece. Sem informação, só acompanha a data da venda
+      // nos títulos antigos, em que o vencimento era a própria data da venda.
+      const vencimentoSegueData = dataVendaAlterada && data.vencimento === undefined &&
+        transacao.vencimento?.toISOString().slice(0, 10) === venda.dataVenda.toISOString().slice(0, 10);
+
+      if (!preserveCommercial || dataVendaAlterada || data.vencimento !== undefined || clienteId !== venda.clienteId || numeroPedido !== venda.numeroPedido) await tx.transacao.update({
         where: {
           id: transacao.id,
         },
 
         data: {
-          valor: valorTotal,
-
-          valorRestante: valorTotal,
+          ...(!preserveCommercial ? { valor: valorTotal, valorRestante: valorTotal } : {}),
 
           clienteId,
 
-          vencimento: data.dataVenda
-            ? new Date(data.dataVenda)
-            : venda.dataVenda,
+          ...(vencimentoSegueData && data.dataVenda ? { vencimento: new Date(data.dataVenda) } : {}),
+          ...(data.vencimento !== undefined ? { vencimento: data.vencimento ? parseOperationalDate(data.vencimento) : null } : {}),
 
           descricao: `Venda pedido ${numeroPedido}`,
         },
       });
 
-      return vendaAtualizada;
+      return http?.requireVersion ? tx.venda.findUniqueOrThrow({ where: { id } }) : vendaAtualizada;
     });
   }
 
@@ -1533,12 +1454,13 @@ export class VendasService {
     });
   }
 
-  async atualizarStatus(id: string, status: StatusVenda): Promise<Venda> {
+  async atualizarStatus(id: string, status: StatusVenda, version?: VersaoEsperadaDto, http?: HttpMutationContext): Promise<Venda> {
     if (status === StatusVenda.CANCELADA)
       throw new ConflictException(
         'Use o fluxo oficial de cancelamento da venda',
       );
-    return serializableTransaction(this.prisma, async (tx) => {
+    return stockTransaction(this.prisma, async (tx) => {
+      if (http?.requireVersion) await assertExpectedVersion(tx, 'VENDA', id, version);
       const venda = await tx.venda.findUnique({
         where: {
           id,
@@ -1562,6 +1484,7 @@ export class VendasService {
         );
       }
 
+      if (status !== venda.status) requireAuditReason();
       return tx.venda.update({
         where: {
           id,
@@ -1578,8 +1501,10 @@ export class VendasService {
   // CANCELAR
   ////////////////////////////////////////////////////////////
 
-  async cancelarVenda(id: string, motivo?: string): Promise<Venda> {
-    return serializableTransaction(this.prisma, async (tx) => {
+  async cancelarVenda(id: string, motivo?: string, version?: VersaoEsperadaDto, http?: HttpMutationContext, intent?: CreationIntent): Promise<Venda> {
+    if (intent && !motivo?.trim()) throw new BadRequestException('Informe o motivo do cancelamento.');
+    return withOperationalIntention(this.prisma, auditContext.getStore()?.atorId ?? '', TipoIntencaoOperacional.VENDA_CANCELAR, {id,motivo,version}, intent ? {...intent,contexto:'Venda:'+id} : undefined, async (tx) => {
+      if (http?.requireVersion) await assertExpectedVersion(tx, 'VENDA', id, version);
       const venda = await tx.venda.findUnique({
         where: {
           id,
@@ -1613,6 +1538,11 @@ export class VendasService {
         if (title.statusFinanceiro !== StatusFinanceiro.CANCELADO)
           assertFinancialConsistency(title, new Prisma.Decimal(0));
       }
+      if (venda.compraOrigemId) {
+        const origin = await tx.compra.findUniqueOrThrow({ where: { id: venda.compraOrigemId } });
+        const before = await originBalance(tx, origin);
+        assertStockTransition(before, before.add(venda.pesoBruto), 'da origem');
+      }
       const vendaCancelada = await tx.venda.update({
         where: {
           id,
@@ -1640,7 +1570,7 @@ export class VendasService {
         },
       });
 
-      return vendaCancelada;
-    });
+      return http?.requireVersion ? tx.venda.findUniqueOrThrow({ where: { id } }) : vendaCancelada;
+    }, async () => ({}));
   }
 }

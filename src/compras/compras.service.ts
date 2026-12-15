@@ -1,3 +1,12 @@
+import { requireAuditReason } from '../gestao/audit-context';
+import { DuplicateDocumentRejection } from '../common/utils/intention-rejection';
+import { originAvailability } from '../common/utils/stock-transaction';
+import { DocumentKind, reserveDocumentNumber } from '../common/utils/document-number';
+import { createWithIntention, type CreationIntent } from '../common/utils/operational-intention';
+import { TipoIntencaoOperacional } from '@prisma/client';
+import { assertExpectedVersion, type HttpMutationContext } from '../common/utils/operational-version';
+import { q2 } from '../common/utils/money-q2';
+import { assertStockTransition, originBalance, stockTransaction } from '../common/utils/stock-transaction';
 import {
   BadRequestException,
   ConflictException,
@@ -15,7 +24,6 @@ import {
 
 import {
   assertFinancialConsistency,
-  serializableTransaction,
 } from '../financeiro/financial-state';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -24,6 +32,8 @@ import { CreateCompraDto } from './dto/create-compra.dto';
 import { SearchCompraDto } from './dto/search-compra.dto';
 
 import { UpdateCompraDto } from './dto/update-compra.dto';
+import { commercialValue, ConfirmacaoComercial } from '../common/utils/commercial-confirmation';
+import { assertDerivedValue, assertFiniteValue, assertFruitCount, assertMoney, assertPrice, assertNumericFields, assertDecimalInputs } from '../common/utils/operational-values';
 import {
   getOperationalDateRange,
   parseOperationalDate,
@@ -71,8 +81,20 @@ export class ComprasService {
       id: string;
       nome: string;
     },
+      intent?: CreationIntent,
   ): Promise<Compra> {
-    return this.prisma.$transaction(async (tx): Promise<Compra> => {
+    return createWithIntention(this.prisma, usuario.id, TipoIntencaoOperacional.COMPRA_CRIAR, data, intent, async (tx): Promise<Compra> => {
+      const compra = await this.createInTransaction(tx, data, usuario);
+      return intent ? tx.compra.findUniqueOrThrow({ where: { id: compra.id } }) : compra;
+    });
+  }
+
+  /** Regras da compra dentro de uma transação já aberta (compra avulsa ou compra com venda). */
+  async createInTransaction(
+    tx: Prisma.TransactionClient,
+    data: CreateCompraDto,
+    usuario: { id: string; nome: string },
+  ): Promise<Compra> {
       //////////////////////////////////////////////////
       // CLIENTE
       //////////////////////////////////////////////////
@@ -146,25 +168,22 @@ export class ComprasService {
       // VALIDAÇÕES
       //////////////////////////////////////////////////
 
+      if (fornecedor.ativo === false || fazendaFornecedor?.ativo === false || cliente?.ativo === false) throw new BadRequestException('Cadastro inativo não pode ser utilizado em nova compra.');
       this.validarCompra(data);
 
       //////////////////////////////////////////////////
       // MÉDIA
       //////////////////////////////////////////////////
 
-      const mediaFruta =
-        data.mediaFruta !== undefined
-          ? Number(Number(data.mediaFruta).toFixed(1))
-          : this.calcularMediaFruta(data.kgBruto, data.quantidadeFrutas);
+      const mediaFruta = this.calcularMediaFruta(data.kgBruto, data.quantidadeFrutas);
+      assertDerivedValue(data.mediaFruta, mediaFruta, 'Média da fruta');
 
       //////////////////////////////////////////////////
       // DESCONTO
       //////////////////////////////////////////////////
 
       const descontoKgCalculado =
-        data.descontoKgCalculado !== undefined
-          ? Number(Number(data.descontoKgCalculado).toFixed(2))
-          : this.calcularDescontoKg({
+        this.calcularDescontoKg({
               tipoDesconto: data.tipoDesconto,
 
               modeloCaminhao: data.modeloCaminhao,
@@ -176,14 +195,14 @@ export class ComprasService {
               descontoKgManual: data.descontoKgManual,
             });
 
+      assertDerivedValue(data.descontoKgCalculado, descontoKgCalculado, 'Desconto calculado');
+
       //////////////////////////////////////////////////
       // PESO LÍQUIDO
       //////////////////////////////////////////////////
 
-      const kgLiquido =
-        data.kgLiquido !== undefined
-          ? Number(Number(data.kgLiquido).toFixed(2))
-          : this.calcularPesoLiquido(data.kgBruto, descontoKgCalculado);
+      const kgLiquido = this.calcularPesoLiquido(data.kgBruto, descontoKgCalculado);
+      assertDerivedValue(data.kgLiquido, kgLiquido, 'Peso líquido');
 
       //////////////////////////////////////////////////
       // PREÇO KG
@@ -195,10 +214,8 @@ export class ComprasService {
       // TOTAL BRUTO
       //////////////////////////////////////////////////
 
-      const totalBruto =
-        data.totalBruto !== undefined
-          ? new Prisma.Decimal(data.totalBruto)
-          : this.calcularTotalBruto(kgLiquido, precoKg);
+      const totalBruto = this.calcularTotalBruto(kgLiquido, precoKg);
+      assertDerivedValue(data.totalBruto, totalBruto, 'Total bruto', true);
 
       //////////////////////////////////////////////////
       // DESPESAS
@@ -210,10 +227,21 @@ export class ComprasService {
       // VALOR TOTAL
       //////////////////////////////////////////////////
 
-      const valorTotal =
-        data.valorTotal !== undefined
-          ? new Prisma.Decimal(data.valorTotal)
-          : this.calcularValorTotal(totalBruto, despesas);
+      // ICMS/outros informado é descontado do valor devido ao fornecedor.
+      const icms = new Prisma.Decimal(data.icmsOutros ?? 0);
+
+      const valorTotal = commercialValue({
+        confirmation: data.confirmacaoComercial,
+        calculated: totalBruto.sub(despesas).sub(icms),
+        supplied: data.valorTotal,
+        changed: false,
+        legacyCreationNegotiation: true,
+      });
+
+      assertPrice(precoKg);
+      assertMoney(totalBruto, 'Total bruto', true);
+      assertMoney(despesas, 'Despesas');
+      assertMoney(valorTotal, 'Valor final', true);
 
       //////////////////////////////////////////////////
       // COMPRA
@@ -221,7 +249,9 @@ export class ComprasService {
       const numeroFolhaManual = this.normalizarNumeroFolha(data.numeroFolha);
 
       const numeroFolha =
-        numeroFolhaManual ?? (await this.gerarProximoNumeroFolha(tx));
+        numeroFolhaManual !== null
+          ? await reserveDocumentNumber(tx, DocumentKind.FOLHA, numeroFolhaManual)
+          : await this.gerarProximoNumeroFolha(tx);
 
       await this.validarNumeroFolhaDisponivel(tx, numeroFolha);
 
@@ -338,6 +368,8 @@ export class ComprasService {
 
           valorTotal,
 
+          icmsNoCalculo: true,
+
           ////////////////////////////////////////////////
           // LEGADO
           ////////////////////////////////////////////////
@@ -416,16 +448,17 @@ export class ComprasService {
           // VENCIMENTO
           //////////////////////////////////////////////////////
 
-          vencimento: new Date(data.dataCompra),
+          vencimento: data.vencimento == null ? null : parseOperationalDate(data.vencimento),
         },
       });
 
       return compra;
-    });
   }
 
-  async update(id: string, data: UpdateCompraDto): Promise<Compra> {
-    return serializableTransaction(this.prisma, async (tx): Promise<Compra> => {
+  async update(id: string, data: UpdateCompraDto, http?: HttpMutationContext): Promise<Compra> {
+    this.validarNumeros(data);
+    return stockTransaction(this.prisma, async (tx): Promise<Compra> => {
+      if (http?.requireVersion) await assertExpectedVersion(tx, 'COMPRA', id, data.versaoEsperada);
       const compra = await tx.compra.findUnique({
         where: {
           id,
@@ -451,6 +484,7 @@ export class ComprasService {
       }
 
       const transacao = compra.transacoes[0];
+      if (compra.transacoes.some((t) => t.substituidaPorAcordoId)) throw new ConflictException('Operação vinculada a acordo consolidado. A edição não pode alterar seus títulos.');
 
       if (!transacao) {
         throw new BadRequestException(
@@ -498,6 +532,7 @@ export class ComprasService {
         throw new NotFoundException('Fornecedor não encontrado');
       }
 
+      if (fornecedor.ativo === false && fornecedorId !== compra.fornecedorId) throw new BadRequestException('Novo fornecedor está inativo.');
       const fazendaFornecedorId =
         data.fazendaFornecedorId ?? compra.fazendaFornecedorId ?? undefined;
 
@@ -538,11 +573,11 @@ export class ComprasService {
         data.descontoKgManual ?? compra.descontoKgManual ?? undefined;
 
       const precoKg = new Prisma.Decimal(
-        data.precoKg ?? Number(compra.precoKg),
+        data.precoKg ?? compra.precoKg,
       );
 
       const despesas = new Prisma.Decimal(
-        data.despesas ?? Number(compra.despesas),
+        data.despesas ?? compra.despesas,
       );
 
       if (
@@ -577,21 +612,69 @@ export class ComprasService {
         throw new BadRequestException('Despesas inválidas');
       }
 
-      const mediaFruta = this.calcularMediaFruta(kgBruto, quantidadeFrutas);
+      assertFiniteValue(kgBruto, 'KG bruto');
+      assertFruitCount(quantidadeFrutas);
+      assertPrice(precoKg);
+      assertMoney(despesas, 'Despesas');
 
-      const descontoKgCalculado = this.calcularDescontoKg({
+      if (kgBruto !== compra.kgBruto) {
+        const before = await originBalance(tx, compra);
+        assertStockTransition(before, before.add(kgBruto).sub(compra.kgBruto), 'da origem');
+      }
+
+      const baseAlterada = kgBruto !== compra.kgBruto ||
+        quantidadeFrutas !== compra.quantidadeFrutas ||
+        modeloCaminhao !== compra.modeloCaminhao || tipoDesconto !== compra.tipoDesconto ||
+        descontoPercentualAplicado !== (compra.descontoPercentualAplicado ?? undefined) ||
+        descontoKgManual !== (compra.descontoKgManual ?? undefined) ||
+        !precoKg.eq(compra.precoKg) || !despesas.eq(compra.despesas);
+
+      const auxiliaresAlterados = data.icmsOutros !== undefined && !new Prisma.Decimal(data.icmsOutros).eq(compra.icmsOutros ?? 0);
+      const recalcular = baseAlterada || data.confirmacaoComercial === ConfirmacaoComercial.RECALCULAR;
+      const alteracaoFinanceira = baseAlterada || auxiliaresAlterados || data.confirmacaoComercial !== undefined;
+      if (alteracaoFinanceira && !transacao.valor.eq(compra.valorTotal)) {
+        throw new ConflictException('Divergência entre compra e título. Conciliação individual autorizada necessária antes de alterar valores.');
+      }
+      const vencimento = data.vencimento === undefined ? transacao.vencimento
+        : data.vencimento === null ? null : parseOperationalDate(data.vencimento);
+      const vencimentoAlterado = data.vencimento !== undefined &&
+        (vencimento?.getTime() ?? null) !== (transacao.vencimento?.getTime() ?? null);
+      const dataCompraAlterada = data.dataCompra !== undefined && data.dataCompra.slice(0, 10) !== compra.dataCompra.toISOString().slice(0, 10);
+
+      const mediaFruta = recalcular
+        ? this.calcularMediaFruta(kgBruto, quantidadeFrutas) : compra.mediaFruta;
+
+      const descontoKgCalculado = recalcular ? this.calcularDescontoKg({
         tipoDesconto,
         modeloCaminhao,
         kgBruto,
         descontoPercentual: descontoPercentualAplicado,
         descontoKgManual,
+      }) : compra.descontoKgCalculado;
+
+      const kgLiquido = recalcular
+        ? this.calcularPesoLiquido(kgBruto, descontoKgCalculado) : compra.kgLiquido;
+
+      const totalBruto = recalcular
+        ? this.calcularTotalBruto(kgLiquido, precoKg) : compra.totalBruto;
+
+      // Registros antigos mantêm a fórmula original enquanto o ICMS não for informado de novo.
+      const aplicaIcms = compra.icmsNoCalculo || auxiliaresAlterados;
+      const icms = new Prisma.Decimal(aplicaIcms ? data.icmsOutros ?? compra.icmsOutros ?? 0 : 0);
+
+      const valorTotal = commercialValue({
+        confirmation: data.confirmacaoComercial,
+        previous: compra.valorTotal,
+        calculated: totalBruto.sub(despesas).sub(icms),
+        supplied: data.valorTotal,
+        changed: baseAlterada || auxiliaresAlterados,
       });
-
-      const kgLiquido = this.calcularPesoLiquido(kgBruto, descontoKgCalculado);
-
-      const totalBruto = this.calcularTotalBruto(kgLiquido, precoKg);
-
-      const valorTotal = this.calcularValorTotal(totalBruto, despesas);
+      assertDerivedValue(data.mediaFruta, mediaFruta, 'Média da fruta');
+      assertDerivedValue(data.descontoKgCalculado, descontoKgCalculado, 'Desconto calculado');
+      assertDerivedValue(data.kgLiquido, kgLiquido, 'Peso líquido');
+      assertDerivedValue(data.totalBruto, totalBruto, 'Total bruto', true);
+      assertMoney(totalBruto, 'Total bruto', true);
+      assertMoney(valorTotal, 'Valor final', true);
 
       const numeroFolha =
         data.numeroFolha !== undefined
@@ -605,6 +688,9 @@ export class ComprasService {
       const numeroFolhaAlterado =
         data.numeroFolha !== undefined && numeroFolha !== compra.numeroFolha;
 
+      if (fornecedor.ativo === false && fazendaFornecedorId !== compra.fazendaFornecedorId) throw new BadRequestException('Fornecedor original inativo: preserve a fazenda histórica.');
+      if (fazendaFornecedor?.ativo === false && fazendaFornecedorId !== compra.fazendaFornecedorId) throw new BadRequestException('Nova fazenda está inativa.');
+      if (vencimentoAlterado || dataCompraAlterada || fornecedorId !== compra.fornecedorId || fazendaFornecedorId !== compra.fazendaFornecedorId || numeroFolhaAlterado) requireAuditReason();
       const compraAtualizada = await tx.compra.update({
         where: {
           id,
@@ -623,7 +709,7 @@ export class ComprasService {
 
           safra: data.safra ?? compra.safra,
 
-          dataCompra: data.dataCompra
+          dataCompra: dataCompraAlterada && data.dataCompra
             ? new Date(data.dataCompra)
             : compra.dataCompra,
 
@@ -666,7 +752,7 @@ export class ComprasService {
 
           descontoKgCalculado,
 
-          kgDescontado: descontoKgCalculado,
+          kgDescontado: recalcular ? descontoKgCalculado : compra.kgDescontado,
 
           kgLiquido,
 
@@ -678,11 +764,13 @@ export class ComprasService {
 
           valorTotal,
 
+          icmsNoCalculo: aplicaIcms,
+
           caminhoes: data.caminhoes ?? compra.caminhoes,
 
-          descontoKg: descontoKgManual,
+          descontoKg: recalcular ? descontoKgManual : compra.descontoKg,
 
-          descontoValor: Number(despesas),
+          descontoValor: recalcular ? Number(despesas) : compra.descontoValor,
 
           observacoes: data.observacoes ?? compra.observacoes,
         },
@@ -692,23 +780,20 @@ export class ComprasService {
         throw error;
       });
 
-      await tx.transacao.update({
+      if (alteracaoFinanceira || vencimentoAlterado || numeroFolhaAlterado ||
+        fornecedorId !== compra.fornecedorId || (data.clienteId ?? compra.clienteId) !== compra.clienteId) await tx.transacao.update({
         where: {
           id: transacao.id,
         },
 
         data: {
-          valor: valorTotal,
-
-          valorRestante: valorTotal,
+          ...(alteracaoFinanceira ? { valor: valorTotal, valorRestante: valorTotal } : {}),
 
           fornecedorId,
 
           clienteId: data.clienteId ?? compra.clienteId,
 
-          vencimento: data.dataCompra
-            ? new Date(data.dataCompra)
-            : compra.dataCompra,
+          ...(vencimentoAlterado ? { vencimento } : {}),
 
           descricao: numeroFolhaAlterado
             ? `Compra Nº ${numeroFolha}`
@@ -716,7 +801,7 @@ export class ComprasService {
         },
       });
 
-      return compraAtualizada;
+      return http?.requireVersion ? tx.compra.findUniqueOrThrow({ where: { id } }) : compraAtualizada;
     });
   }
 
@@ -884,7 +969,8 @@ export class ComprasService {
       return [];
     }
 
-    return this.prisma.compra.findMany({
+    return this.prisma.$transaction(async tx => {
+    const origins = await tx.compra.findMany({
       where: {
         status: 'FECHADA',
 
@@ -926,6 +1012,9 @@ export class ComprasService {
 
       take: 10,
     });
+    return originAvailability(tx, origins);
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+
   }
 
   //////////////////////////////////////////////////
@@ -1072,29 +1161,7 @@ export class ComprasService {
   private async gerarProximoNumeroFolha(
     tx: Prisma.TransactionClient,
   ): Promise<string> {
-    const compras = await tx.compra.findMany({
-      select: {
-        numeroFolha: true,
-      },
-    });
-
-    let maiorNumero = 0n;
-
-    for (const compra of compras) {
-      const numeroFolha = compra.numeroFolha?.trim();
-
-      if (!numeroFolha || !/^\d+$/.test(numeroFolha)) {
-        continue;
-      }
-
-      const numero = BigInt(numeroFolha);
-
-      if (numero > maiorNumero) {
-        maiorNumero = numero;
-      }
-    }
-
-    return (maiorNumero + 1n).toString().padStart(6, '0');
+    return reserveDocumentNumber(tx, DocumentKind.FOLHA);
   }
 
   private normalizarNumeroFolha(numeroFolha?: string | null): string | null {
@@ -1145,7 +1212,7 @@ export class ComprasService {
     });
 
     if (compraExistente) {
-      throw new ConflictException('Número da folha já existe');
+      throw new DuplicateDocumentRejection('Número da folha já existe');
     }
   }
 
@@ -1154,7 +1221,7 @@ export class ComprasService {
       return;
     }
 
-    throw new ConflictException('Número da folha já existe');
+    throw new DuplicateDocumentRejection('Número da folha já existe');
   }
 
   private isErroUnicoNumeroFolha(error: unknown): boolean {
@@ -1180,6 +1247,10 @@ export class ComprasService {
   }
 
   private validarCompra(data: CreateCompraDto): void {
+    this.validarNumeros(data);
+    assertFiniteValue(data.kgBruto, 'KG bruto');
+    assertFruitCount(data.quantidadeFrutas);
+    assertFiniteValue(data.precoKg, 'Preço por KG');
     if (data.kgBruto <= 0) {
       throw new BadRequestException('KG bruto inválido');
     }
@@ -1238,6 +1309,16 @@ export class ComprasService {
     return Math.floor(media * 10) / 10;
   }
 
+  private validarNumeros(data: UpdateCompraDto): void {
+    assertDecimalInputs(data, [
+      { field: 'precoKg', precision: 10, minimum: 0.01 }, { field: 'icmsOutros', precision: 10, minimum: 0 },
+      { field: 'totalBruto', precision: 12, minimum: 0 }, { field: 'despesas', precision: 12, minimum: 0 },
+      { field: 'valorTotal', precision: 12, minimum: 0.01 }, { field: 'freteTotal', precision: 12, minimum: 0 },
+    ]);
+    assertNumericFields(data, ['kgBruto', 'quantidadeFrutas', 'mediaFruta', 'descontoPercentualAplicado',
+      'descontoKgManual', 'descontoKgCalculado', 'kgLiquido', 'precoKg', 'totalBruto', 'despesas', 'valorTotal', 'icmsOutros']);
+  }
+
   //////////////////////////////////////////////////
   // DESCONTO
   //////////////////////////////////////////////////
@@ -1253,6 +1334,8 @@ export class ComprasService {
 
     descontoKgManual?: number;
   }): number {
+    if (params.descontoPercentual !== undefined) assertFiniteValue(params.descontoPercentual, 'Percentual');
+    if (params.descontoKgManual !== undefined) assertFiniteValue(params.descontoKgManual, 'Desconto manual');
     //////////////////////////////////////////////////
     // MANUAL KG
     //////////////////////////////////////////////////
@@ -1330,7 +1413,7 @@ export class ComprasService {
     kgLiquido: number,
     precoKg: Prisma.Decimal,
   ): Prisma.Decimal {
-    return new Prisma.Decimal(kgLiquido).mul(precoKg);
+    return q2(new Prisma.Decimal(kgLiquido).mul(precoKg));
   }
 
   //////////////////////////////////////////////////

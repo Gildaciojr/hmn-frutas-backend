@@ -21,7 +21,10 @@ import {
 const decimal = (value: number) => new Prisma.Decimal(value);
 function title(id = 't1', overrides: Partial<Transacao> = {}): Transacao {
   return {
+    acordoOrigemId: null,
+    substituidaPorAcordoId: null,
     id,
+    revisao: 0,
     clienteId: 'client',
     fornecedorId: null,
     tipo: TipoTransacao.ENTRADA,
@@ -75,6 +78,10 @@ type State = {
 };
 function transactionClient(state: State) {
   return {
+    $queryRaw: jest.fn(() => Promise.resolve([
+      { balance: decimal(state.sale.status === 'CANCELADA' ? 1000 : 900) },
+    ])),
+    compra: { aggregate: jest.fn(() => Promise.resolve({ _sum: { kgBruto: 1000 } })) },
     fornecedor: {
       findUnique: jest.fn(() => Promise.resolve({ id: 'supplier' })),
     },
@@ -183,6 +190,7 @@ function transactionClient(state: State) {
       ),
     },
     venda: {
+      aggregate: jest.fn(() => Promise.resolve({ _sum: { pesoBruto: state.sale.status === 'CANCELADA' ? 0 : 100 } })),
       findUnique: jest.fn(() =>
         Promise.resolve({
           ...state.sale,

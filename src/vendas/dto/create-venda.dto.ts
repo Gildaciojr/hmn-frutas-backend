@@ -2,11 +2,13 @@ import {
   IsEnum,
   IsNotEmpty,
   IsNumber,
+  IsInt,
   IsOptional,
   IsString,
   Matches,
   MaxLength,
   Min,
+  Max,
 } from 'class-validator';
 
 import {
@@ -14,8 +16,13 @@ import {
   StatusPagamento,
   TipoFreteVenda,
 } from '@prisma/client';
+import { ConfirmacaoComercial } from '../../common/utils/commercial-confirmation';
 
 export class CreateVendaDto {
+  @IsOptional()
+  @IsEnum(ConfirmacaoComercial)
+  confirmacaoComercial?: ConfirmacaoComercial;
+
   //////////////////////////////////////////////////
   // CLIENTE
   //////////////////////////////////////////////////
@@ -169,8 +176,9 @@ export class CreateVendaDto {
   // ==============================================
 
   @IsOptional()
-  @IsNumber()
+  @IsInt()
   @Min(1)
+  @Max(2147483647)
   quantidadeFrutas?: number;
 
   @IsOptional()

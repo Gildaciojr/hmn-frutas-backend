@@ -37,6 +37,7 @@ export interface ClienteRelatorioData {
       valorPago: number;
       valorRestante: number;
       statusFinanceiro: string;
+      substituidaPorAcordoId?: string | null;
       vencimento: Date | null;
       pagamentos: {
         id: string;
@@ -201,7 +202,9 @@ export function buildClienteRelatorioTemplate(
           money(title.valor),
           money(title.valorPago),
           money(title.valorRestante),
-          title.statusFinanceiro,
+          title.substituidaPorAcordoId
+            ? 'NEGOCIADO'
+            : title.statusFinanceiro,
         ]),
       ),
       {

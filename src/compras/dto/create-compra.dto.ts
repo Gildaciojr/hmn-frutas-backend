@@ -3,6 +3,7 @@ import {
   IsEnum,
   IsNotEmpty,
   IsNumber,
+  IsInt,
   IsOptional,
   IsString,
   Matches,
@@ -19,8 +20,13 @@ import {
 } from '@prisma/client';
 
 import { IsBoolean } from 'class-validator';
+import { ConfirmacaoComercial } from '../../common/utils/commercial-confirmation';
 
 export class CreateCompraDto {
+  @IsOptional()
+  @IsEnum(ConfirmacaoComercial)
+  confirmacaoComercial?: ConfirmacaoComercial;
+
   //////////////////////////////////////////////////
   // PRODUTOR / CLIENTE
   //////////////////////////////////////////////////
@@ -56,6 +62,11 @@ export class CreateCompraDto {
 
   @IsDateString()
   dataCompra!: string;
+
+  @IsOptional()
+  @IsDateString({ strict: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'Informe vencimento como YYYY-MM-DD' })
+  vencimento?: string | null;
 
   //////////////////////////////////////////////////
   // TRANSPORTE
@@ -117,8 +128,9 @@ export class CreateCompraDto {
   // FRUTAS
   // ==============================================
 
-  @IsNumber()
+  @IsInt()
   @Min(1)
+  @Max(2147483647)
   quantidadeFrutas!: number;
 
   // ==============================================

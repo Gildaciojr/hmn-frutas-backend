@@ -50,3 +50,11 @@ export function getBusinessTodayYmd(now: Date = new Date()): string {
   };
   return `${part('year')}-${part('month')}-${part('day')}`;
 }
+
+export function formatOperationalDate(value?: Date | string | null): string {
+  if (!value) return '-';
+  const canonical = value instanceof Date ? value.toISOString() : value;
+  const ymd = canonical.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return '-';
+  return ymd.slice(8, 10) + '/' + ymd.slice(5, 7) + '/' + ymd.slice(0, 4);
+}

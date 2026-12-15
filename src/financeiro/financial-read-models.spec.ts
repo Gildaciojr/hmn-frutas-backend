@@ -110,8 +110,11 @@ function title(
   paymentDate: Date,
 ): Transacao & { pagamentos: ReturnType<typeof payment>[] } {
   return {
+    acordoOrigemId: null,
+    substituidaPorAcordoId: null,
     id,
     tipo,
+    revisao: 0,
     valor: d(amount),
     valorPago: d(received),
     valorRestante: d(amount - received),
@@ -487,7 +490,8 @@ describe('general summary, accounts and realized cash flow', () => {
       },
     ]),
   );
-  const prisma = {
+  const physicalTx = {
+    $queryRaw: jest.fn(() => Promise.resolve([{ balance: d(0), loss: d(0) }])),
     transacao: {
       aggregate,
       findMany: accounts,
@@ -507,6 +511,7 @@ describe('general summary, accounts and realized cash flow', () => {
       ),
     },
   };
+  const prisma = { ...physicalTx, $transaction: jest.fn((work: (tx: typeof physicalTx) => Promise<unknown>) => work(physicalTx)) };
   beforeAll(async () => {
     const module = await Test.createTestingModule({
       providers: [
@@ -533,6 +538,7 @@ describe('general summary, accounts and realized cash flow', () => {
           tipo: 'ENTRADA',
           statusFinanceiro: { in: ['PENDENTE', 'PARCIAL'] },
           valorRestante: { gt: 0 },
+          substituidaPorAcordoId: null,
         },
       }),
     );
@@ -606,6 +612,7 @@ describe('general summary, accounts and realized cash flow', () => {
             tipo: method === 'contasReceber' ? 'ENTRADA' : 'SAIDA',
             statusFinanceiro: { in: ['PENDENTE', 'PARCIAL'] },
             valorRestante: { gt: 0 },
+          substituidaPorAcordoId: null,
           },
           orderBy: [
             { vencimento: { sort: 'asc', nulls: 'last' } },

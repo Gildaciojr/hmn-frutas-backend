@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+import { stockBalance, lossWeight, physicalNumber } from '../common/utils/stock-transaction';
 import { Injectable } from '@nestjs/common';
 
 import { StatusVenda } from '@prisma/client';
@@ -13,17 +15,20 @@ export class EstoqueService {
   ////////////////////////////////////////////////////////////
 
   async getResumoEstoque() {
+    return this.prisma.$transaction(async tx => {
+
     ////////////////////////////////////////////////////////////
     // AGGREGATES
     ////////////////////////////////////////////////////////////
 
     const [comprasAgg, vendasAgg, comprasRecentes, vendasRecentes] =
-      await Promise.all([
+      [
         //////////////////////////////////////////////////////////
         // COMPRAS
         //////////////////////////////////////////////////////////
 
-        this.prisma.compra.aggregate({
+        await tx.compra.aggregate({
+          where: { status: { not: 'CANCELADA' } },
           _sum: {
             //////////////////////////////////////////////////////
             // ESTOQUE REAL
@@ -59,7 +64,7 @@ export class EstoqueService {
         // VENDAS
         //////////////////////////////////////////////////////////
 
-        this.prisma.venda.aggregate({
+        await tx.venda.aggregate({
           where: {
             status: {
               not: StatusVenda.CANCELADA,
@@ -99,7 +104,8 @@ export class EstoqueService {
         // COMPRAS RECENTES
         //////////////////////////////////////////////////////////
 
-        this.prisma.compra.findMany({
+        await tx.compra.findMany({
+          where: { status: { not: 'CANCELADA' } },
           take: 20,
 
           include: {
@@ -116,7 +122,7 @@ export class EstoqueService {
         // VENDAS RECENTES
         //////////////////////////////////////////////////////////
 
-        this.prisma.venda.findMany({
+        await tx.venda.findMany({
           where: {
             status: {
               not: StatusVenda.CANCELADA,
@@ -133,7 +139,7 @@ export class EstoqueService {
             dataVenda: 'desc',
           },
         }),
-      ]);
+      ];
 
     ////////////////////////////////////////////////////////////
     // COMPRAS
@@ -172,7 +178,9 @@ export class EstoqueService {
     // ESTOQUE REAL
     ////////////////////////////////////////////////////////////
 
-    const estoqueDisponivelKg = totalKgComprado - totalKgVendido;
+    const saldoFisico = await stockBalance(tx);
+    const estoqueDisponivelKg = physicalNumber(saldoFisico);
+    const totalKgPerdido = (await lossWeight(tx)).toNumber();
 
     ////////////////////////////////////////////////////////////
     // TIMELINE COMPRAS
@@ -340,6 +348,9 @@ export class EstoqueService {
       totalKgVendido,
 
       estoqueDisponivelKg,
+      estoqueDisponivelExatoKg: saldoFisico.toString(),
+      totalKgPerdido,
+      perdasRecentes: await tx.perdaEstoque.findMany({ orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 20 }),
 
       //////////////////////////////////////////////////////////
       // OPERACIONAL
@@ -383,6 +394,8 @@ export class EstoqueService {
 
       timeline,
     };
+  
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   ////////////////////////////////////////////////////////////
@@ -390,12 +403,14 @@ export class EstoqueService {
   ////////////////////////////////////////////////////////////
 
   async movimentacoes() {
-    const [compras, vendas] = await Promise.all([
+    return this.prisma.$transaction(async tx => {
+
+    const [compras, vendas] = [
       //////////////////////////////////////////////////////////
       // COMPRAS
       //////////////////////////////////////////////////////////
 
-      this.prisma.compra.findMany({
+      await tx.compra.findMany({
         include: {
           cliente: true,
 
@@ -413,7 +428,7 @@ export class EstoqueService {
       // VENDAS
       //////////////////////////////////////////////////////////
 
-      this.prisma.venda.findMany({
+      await tx.venda.findMany({
         where: {
           status: {
             not: StatusVenda.CANCELADA,
@@ -430,13 +445,11 @@ export class EstoqueService {
 
         take: 100,
       }),
-    ]);
+    ];
 
-    return {
-      compras,
-
-      vendas,
-    };
+    return { compras, vendas, perdas: await tx.perdaEstoque.findMany({ orderBy: [{ dataOperacional: 'desc' }, { id: 'desc' }], take: 100 }) };
+  
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 
   ////////////////////////////////////////////////////////////
@@ -444,11 +457,13 @@ export class EstoqueService {
   ////////////////////////////////////////////////////////////
 
   async historicoCompleto() {
+    return this.prisma.$transaction(async tx => {
+
     ////////////////////////////////////////////////////////////
     // COMPRAS
     ////////////////////////////////////////////////////////////
 
-    const compras = await this.prisma.compra.findMany({
+    const compras = await tx.compra.findMany({
       include: {
         cliente: true,
       },
@@ -462,7 +477,7 @@ export class EstoqueService {
     // VENDAS
     ////////////////////////////////////////////////////////////
 
-    const vendas = await this.prisma.venda.findMany({
+    const vendas = await tx.venda.findMany({
       where: {
         status: {
           not: StatusVenda.CANCELADA,
@@ -482,10 +497,8 @@ export class EstoqueService {
     // RESPONSE
     ////////////////////////////////////////////////////////////
 
-    return {
-      compras,
-
-      vendas,
-    };
+    return { compras, vendas, perdas: await tx.perdaEstoque.findMany({ orderBy: [{ dataOperacional: 'desc' }, { id: 'desc' }] }) };
+  
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
 }

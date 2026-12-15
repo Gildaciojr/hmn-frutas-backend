@@ -1,5 +1,12 @@
+import { IsOptional, IsString, MaxLength, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
+import { VersaoEsperadaDto } from '../../common/dto/versao-esperada.dto';
 import { PartialType } from '@nestjs/mapped-types';
 
 import { CreateVendaDto } from './create-venda.dto';
 
-export class UpdateVendaDto extends PartialType(CreateVendaDto) {}
+export class UpdateVendaDto extends PartialType(CreateVendaDto) {
+  @IsOptional() @IsString() @MaxLength(2000) motivoAlteracao?: string;
+  @IsOptional() @ValidateNested() @Type(() => VersaoEsperadaDto)
+  versaoEsperada?: VersaoEsperadaDto;
+}

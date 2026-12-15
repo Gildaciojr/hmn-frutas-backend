@@ -1,3 +1,4 @@
+import { serializableTransaction } from '../financeiro/financial-state';
 import { Injectable, NotFoundException } from '@nestjs/common';
 
 import { Prisma, StatusFinanceiro, TipoTransacao } from '@prisma/client';
@@ -19,7 +20,7 @@ export class DespesasOperacionaisService {
   async create(data: CreateDespesaOperacionalDto) {
     const valor = new Prisma.Decimal(data.valor);
     const pagoEm = new Date(data.pagoEm);
-    return this.prisma.$transaction(async (tx) => {
+    return serializableTransaction(this.prisma, async (tx) => {
       //////////////////////////////////////////////////////////
       // TRANSAÇÃO FINANCEIRA
       //////////////////////////////////////////////////////////

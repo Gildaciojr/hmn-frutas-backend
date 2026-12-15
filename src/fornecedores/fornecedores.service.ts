@@ -1,3 +1,7 @@
+import { BadRequestException } from '@nestjs/common';
+import { requireAuditReason } from '../gestao/audit-context';
+import { cadastroWhere } from '../gestao/gestao.dto';
+import { serializableTransaction } from '../financeiro/financial-state';
 import { Injectable, NotFoundException } from '@nestjs/common';
 
 import {
@@ -17,6 +21,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import PdfPrinter from 'pdfmake';
 import type { TDocumentDefinitions } from 'pdfmake/interfaces';
 
+import { projectNegotiatedTitles } from '../common/interceptors/negotiated-title.interceptor';
 import { buildFornecedorRelatorioTemplate } from './templates/fornecedor-relatorio.template';
 
 import { CreateFornecedorDto } from './dto/create-fornecedor.dto';
@@ -44,7 +49,8 @@ export class FornecedoresService {
   ////////////////////////////////////////////////////////////
 
   create(data: CreateFornecedorDto): Promise<Fornecedor> {
-    return this.prisma.fornecedor.create({
+    return serializableTransaction(this.prisma, async tx => {
+    return tx.fornecedor.create({
       data: {
         nome: data.nome.trim(),
 
@@ -61,6 +67,8 @@ export class FornecedoresService {
         observacoes: data.observacoes?.trim() ?? null,
       },
     });
+  
+    });
   }
 
   ////////////////////////////////////////////////////////////
@@ -68,7 +76,8 @@ export class FornecedoresService {
   ////////////////////////////////////////////////////////////
 
   async update(id: string, data: UpdateFornecedorDto): Promise<Fornecedor> {
-    const fornecedor = await this.prisma.fornecedor.findUnique({
+    return serializableTransaction(this.prisma, async tx => {
+    const fornecedor = await tx.fornecedor.findUnique({
       where: {
         id,
       },
@@ -78,7 +87,8 @@ export class FornecedoresService {
       throw new NotFoundException('Fornecedor não encontrado');
     }
 
-    return this.prisma.fornecedor.update({
+    if ((data.limiteFinanceiroValor !== undefined && !new Prisma.Decimal(data.limiteFinanceiroValor).eq(fornecedor.limiteFinanceiroValor??0)) || (data.limiteFinanceiroDias !== undefined && data.limiteFinanceiroDias!==fornecedor.limiteFinanceiroDias)) requireAuditReason();
+    return tx.fornecedor.update({
       where: {
         id,
       },
@@ -113,14 +123,17 @@ export class FornecedoresService {
         }),
       },
     });
+  
+    });
   }
 
   ////////////////////////////////////////////////////////////
   // LIST
   ////////////////////////////////////////////////////////////
 
-  findAll() {
+  findAll(situacao?: string) {
     return this.prisma.fornecedor.findMany({
+      where: cadastroWhere(situacao),
       include: {
         _count: {
           select: {
@@ -161,7 +174,8 @@ export class FornecedoresService {
     fornecedorId: string,
     data: CreateFazendaDto,
   ): Promise<FazendaFornecedor> {
-    const fornecedor = await this.prisma.fornecedor.findUnique({
+    return serializableTransaction(this.prisma, async tx => {
+    const fornecedor = await tx.fornecedor.findUnique({
       where: {
         id: fornecedorId,
       },
@@ -171,7 +185,8 @@ export class FornecedoresService {
       throw new NotFoundException('Fornecedor não encontrado');
     }
 
-    return this.prisma.fazendaFornecedor.create({
+    if (fornecedor.ativo === false) throw new BadRequestException('Fornecedor inativo não pode receber nova fazenda.');
+    return tx.fazendaFornecedor.create({
       data: {
         fornecedorId,
 
@@ -184,6 +199,8 @@ export class FornecedoresService {
         observacoes: data.observacoes?.trim() ?? null,
       },
     });
+  
+    });
   }
 
   ////////////////////////////////////////////////////////////
@@ -194,7 +211,8 @@ export class FornecedoresService {
     id: string,
     data: UpdateFazendaDto,
   ): Promise<FazendaFornecedor> {
-    const fazenda = await this.prisma.fazendaFornecedor.findUnique({
+    return serializableTransaction(this.prisma, async tx => {
+    const fazenda = await tx.fazendaFornecedor.findUnique({
       where: {
         id,
       },
@@ -204,7 +222,7 @@ export class FornecedoresService {
       throw new NotFoundException('Fazenda não encontrada');
     }
 
-    return this.prisma.fazendaFornecedor.update({
+    return tx.fazendaFornecedor.update({
       where: {
         id,
       },
@@ -227,13 +245,15 @@ export class FornecedoresService {
         }),
       },
     });
+  
+    });
   }
 
   ////////////////////////////////////////////////////////////
   // LIST FAZENDAS
   ////////////////////////////////////////////////////////////
 
-  async fazendasFornecedor(fornecedorId: string): Promise<FazendaFornecedor[]> {
+  async fazendasFornecedor(fornecedorId: string, situacao?: string): Promise<FazendaFornecedor[]> {
     const fornecedor = await this.prisma.fornecedor.findUnique({
       where: {
         id: fornecedorId,
@@ -247,6 +267,8 @@ export class FornecedoresService {
     return this.prisma.fazendaFornecedor.findMany({
       where: {
         fornecedorId,
+        ...cadastroWhere(situacao),
+        ...(situacao === 'TODOS' ? {} : { fornecedor: { ativo: true } }),
       },
 
       orderBy: {
@@ -359,7 +381,6 @@ export class FornecedoresService {
     const compras = await this.prisma.compra.findMany({
       where: {
         fornecedorId,
-        status: { not: 'CANCELADA' },
       },
 
       include: {
@@ -403,7 +424,8 @@ export class FornecedoresService {
     // TOTAL COMPRADO
     ////////////////////////////////////////////////////////////
 
-    const totalComprado = compras.reduce(
+    const comprasEfetivas = compras.filter(c=>c.status!=='CANCELADA');
+    const totalComprado = comprasEfetivas.reduce(
       (acc, compra) => acc + Number(compra.valorTotal ?? 0),
       0,
     );
@@ -558,6 +580,9 @@ export class FornecedoresService {
         ////////////////////////////////////////////////////////
 
         statusFinanceiro: projectedStatus,
+        substituidaPorAcordoId:
+          titles.find((title) => title.substituidaPorAcordoId)
+            ?.substituidaPorAcordoId ?? null,
 
         valorPago: aggregate.realizado,
 
@@ -607,8 +632,8 @@ export class FornecedoresService {
 
         percentualLimite,
 
-        quantidadeCompras: compras.length,
-        kgComprado: compras.reduce((sum, compra) => sum + compra.kgLiquido, 0),
+        quantidadeCompras: comprasEfetivas.length,
+        kgComprado: comprasEfetivas.reduce((sum, compra) => sum + compra.kgLiquido, 0),
 
         quantidadePagamentos: pagamentos.length,
 
@@ -647,7 +672,10 @@ export class FornecedoresService {
     const historico = await this.historicoCompleto(fornecedorId);
 
     const docDefinition: TDocumentDefinitions =
-      buildFornecedorRelatorioTemplate(historico, usuarioNome);
+      buildFornecedorRelatorioTemplate(
+        projectNegotiatedTitles(historico),
+        usuarioNome,
+      );
 
     const fonts = {
       Roboto: {
@@ -726,8 +754,9 @@ export class FornecedoresService {
         fornecedorId,
 
         statusFinanceiro: {
-          not: 'PAGO',
+          notIn: ['PAGO', 'CANCELADO'],
         },
+        substituidaPorAcordoId: null,
       },
 
       orderBy: {

@@ -1,5 +1,11 @@
+import { RejectedIntention } from '../common/utils/intention-rejection';
+import { UpdateVendaStatusDto, CancelarVendaDto } from './dto/operational-command.dto';
+import { IdempotentReplay } from '../common/utils/operational-intention';
+import type { Response } from 'express';
 import {
   Body,
+  Headers,
+  Res,
   Controller,
   Get,
   Param,
@@ -34,19 +40,25 @@ export class VendasController {
   ////////////////////////////////////////////////////////////
 
   @Post()
-  create(
+  async create(
     @Body()
     data: CreateVendaDto,
 
     @Req()
     req: Request,
+    @Headers('idempotency-key') key?: string,
+    @Res({ passthrough: true }) response?: Response,
   ) {
     const usuario = req.user as JwtPayload;
 
-    return this.vendasService.create(data, {
+    try { return await this.vendasService.create(data, {
       id: usuario.sub,
       nome: usuario.nome,
-    });
+    }, { requireKey: true, key }); } catch (error: unknown) {
+      if(error instanceof RejectedIntention && error.replayed) response?.setHeader('Idempotency-Replayed','true');
+      if (error instanceof IdempotentReplay) { response?.setHeader('Idempotency-Replayed', 'true'); return error.snapshot; }
+      throw error;
+    }
   }
 
   ////////////////////////////////////////////////////////////
@@ -111,7 +123,7 @@ export class VendasController {
     @Body()
     body: UpdateVendaDto,
   ) {
-    return this.vendasService.update(id, body);
+    return this.vendasService.update(id, body, { requireVersion: true });
   }
 
   ////////////////////////////////////////////////////////////
@@ -153,11 +165,9 @@ export class VendasController {
     id: string,
 
     @Body()
-    body: {
-      status: 'ABERTA' | 'FATURADA' | 'ENTREGUE' | 'CANCELADA';
-    },
+    body: UpdateVendaStatusDto,
   ) {
-    return this.vendasService.atualizarStatus(id, body.status);
+    return this.vendasService.atualizarStatus(id, body.status, body.versaoEsperada, { requireVersion: true });
   }
 
   ////////////////////////////////////////////////////////////
@@ -170,10 +180,13 @@ export class VendasController {
     id: string,
 
     @Body()
-    body: {
-      motivo?: string;
-    },
+    body: CancelarVendaDto,
+    @Headers('idempotency-key') key: string | undefined,
+    @Res({passthrough:true}) res: Response,
   ) {
-    return this.vendasService.cancelarVenda(id, body.motivo);
+    return this.cancelarComIntencao(id, body, key, res);
+  }
+  private async cancelarComIntencao(id:string,body:CancelarVendaDto,key:string|undefined,res:Response){
+    try{return await this.vendasService.cancelarVenda(id,body.motivo,body.versaoEsperada,{requireVersion:true},{requireKey:true,key});}catch(error:unknown){if(error instanceof RejectedIntention&&error.replayed)res.setHeader('Idempotency-Replayed','true');if(error instanceof IdempotentReplay){res.setHeader('Idempotency-Replayed','true');return error.snapshot;}throw error;}
   }
 }

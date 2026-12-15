@@ -2,6 +2,7 @@ import {
   getBusinessTodayYmd,
   getOperationalDateRange,
   parseOperationalDate,
+  formatOperationalDate,
 } from './report-period';
 
 describe('operational civil dates', () => {
@@ -47,5 +48,13 @@ describe('operational civil dates', () => {
     expect(getBusinessTodayYmd(new Date('2027-01-01T02:00:00Z'))).toBe(
       '2026-12-31',
     );
+  });
+});
+
+describe('civil date presentation', () => {
+  it.each(['2026-12-10', '2026-12-31', '2027-01-01', '2028-02-29'])('retains the stored civil day %s', day => {
+    const expected = day.slice(8,10)+'/'+day.slice(5,7)+'/'+day.slice(0,4);
+    expect(formatOperationalDate(new Date(day+'T00:00:00Z'))).toBe(expected);
+    expect(formatOperationalDate(day+'T00:00:00.000Z')).toBe(expected);
   });
 });

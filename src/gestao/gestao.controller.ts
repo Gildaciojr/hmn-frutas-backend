@@ -1,0 +1,66 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  ParseEnumPipe,
+  ParseUUIDPipe,
+  Patch,
+  Query,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import type { Request, Response } from 'express';
+import type { JwtPayload } from '../auth/auth.service';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { IdempotentReplay } from '../common/utils/operational-intention';
+import { RejectedIntention } from '../common/utils/intention-rejection';
+import { GestaoService } from './gestao.service';
+import {
+  ConsultarAuditoriaDto,
+  SituacaoCadastroDto,
+  TipoCadastro,
+} from './gestao.dto';
+@UseGuards(JwtAuthGuard)
+@Controller('gestao')
+export class GestaoController {
+  constructor(private readonly service: GestaoService) {}
+  @Get('cadastros/:tipo/:id') cadastro(
+    @Param('tipo', new ParseEnumPipe(TipoCadastro)) tipo: TipoCadastro,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ) {
+    return this.service.cadastro(tipo, id);
+  }
+  @Get('auditoria') historico(
+    @Query() query: ConsultarAuditoriaDto,
+    @Req() req: Request & { user: JwtPayload },
+  ) {
+    return this.service.historico(req.user.sub, query);
+  }
+  @Patch('cadastros/:tipo/:id/situacao')
+  async situacao(
+    @Param('tipo', new ParseEnumPipe(TipoCadastro)) tipo: TipoCadastro,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: SituacaoCadastroDto,
+    @Req() req: Request & { user: JwtPayload },
+    @Headers('idempotency-key') key: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    try {
+      return await this.service.situacao(tipo, id, body, req.user.sub, {
+        requireKey: true,
+        key,
+      });
+    } catch (error: unknown) {
+      if (error instanceof RejectedIntention && error.replayed)
+        res.setHeader('Idempotency-Replayed', 'true');
+      if (error instanceof IdempotentReplay) {
+        res.setHeader('Idempotency-Replayed', 'true');
+        return error.snapshot;
+      }
+      throw error;
+    }
+  }
+}
