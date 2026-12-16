@@ -14,8 +14,6 @@ import {
   observacoes,
   quantidade,
   secao,
-  situacaoFinanceira,
-  acordoSecao,
   veiculo,
 } from './documento-base';
 
@@ -204,7 +202,6 @@ export function buildCompraRomaneioTemplate(
   dados: CompraRomaneioData,
 ): TDocumentDefinitions {
   const { empresa, compra } = dados;
-  const financeiro = situacaoFinanceira(compra.transacoes ?? [], 'pagamento');
   const folha = compra.numeroFolha?.trim();
   const codigo = compra.id.slice(0, 8).toUpperCase();
   const referencia = folha ? `Folha ${folha}` : `Carga ${codigo}`;
@@ -218,7 +215,7 @@ export function buildCompraRomaneioTemplate(
       'ROMANEIO DE COMPRA',
       `Registrada em ${dataHora(new Date(compra.createdAt))}`,
     ),
-    identificacao(referencia, financeiro, compra.revisao ?? 0),
+    identificacao(referencia, compra.revisao ?? 0),
     campos(
       [
         ['Fornecedor', fornecedor],
@@ -269,23 +266,6 @@ export function buildCompraRomaneioTemplate(
           margin: [0, 3, 0, 0],
         }
       : null,
-    secao('FINANCEIRO', [
-      ['Valor total', dinheiro(compra.valorTotal)],
-      ['Valor pago', financeiro.temTitulo ? dinheiro(financeiro.pago) : null],
-      [
-        'Saldo a pagar',
-        financeiro.temTitulo && !financeiro.saldoEmAcordo
-          ? dinheiro(financeiro.saldo)
-          : null,
-      ],
-      [
-        'Saldo no acordo',
-        financeiro.saldoEmAcordo ? 'Ver ajuste negociado' : null,
-      ],
-      ['Situação', financeiro.situacao],
-      ['Vencimento', data(financeiro.vencimento) ?? 'Não informado'],
-    ]),
-    acordoSecao(financeiro),
     observacoes(compra.observacoes),
     assinatura(compra.usuarioResponsavelNome),
   ]);

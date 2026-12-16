@@ -326,31 +326,16 @@ export function linha(cor = CORES.linha, espessura = 0.8): Content {
   };
 }
 
-export function identificacao(
-  codigo: string,
-  situacao: SituacaoFinanceira,
-  revisao: number,
-): Content {
+export function identificacao(codigo: string, revisao: number): Content {
   return {
     columns: [
       { text: codigo, fontSize: 18, bold: true, width: '*' },
       {
         width: 'auto',
-        stack: [
-          {
-            text: situacao.situacao,
-            fontSize: 11,
-            bold: true,
-            color: situacao.cor,
-            alignment: 'right',
-          },
-          {
-            text: `Revisão ${revisao}`,
-            fontSize: 8,
-            color: CORES.rotulo,
-            alignment: 'right',
-          },
-        ],
+        text: `Revisão ${revisao}`,
+        fontSize: 8,
+        color: CORES.rotulo,
+        alignment: 'right',
       },
     ],
     margin: [0, 12, 0, 6],

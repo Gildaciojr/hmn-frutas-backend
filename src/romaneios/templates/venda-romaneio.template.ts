@@ -14,8 +14,6 @@ import {
   observacoes,
   quantidade,
   secao,
-  situacaoFinanceira,
-  acordoSecao,
   temValor,
   type TituloFinanceiro,
   veiculo,
@@ -164,7 +162,6 @@ export function buildVendaRomaneioTemplate(
   dados: VendaRomaneioData,
 ): TDocumentDefinitions {
   const { empresa, venda } = dados;
-  const financeiro = situacaoFinanceira(venda.transacoes ?? [], 'recebimento');
   const referencia = venda.numeroRomaneio?.trim()
     ? `Romaneio ${venda.numeroRomaneio.trim()}`
     : venda.numeroPedido?.trim()
@@ -178,7 +175,7 @@ export function buildVendaRomaneioTemplate(
 
   return documento(empresa, 'ROMANEIO DE VENDA', referencia, [
     cabecalho(empresa, 'ROMANEIO DE VENDA', emissao),
-    identificacao(referencia, financeiro, venda.revisao ?? 0),
+    identificacao(referencia, venda.revisao ?? 0),
     campos(
       [
         ['Cliente', venda.cliente.nome],
@@ -189,7 +186,6 @@ export function buildVendaRomaneioTemplate(
             venda.cliente.cpf ??
             venda.cliente.cnpj,
         ],
-        ['Vencimento', data(financeiro.vencimento) ?? 'Não informado'],
         ['Pedido', venda.numeroPedido],
         ['Telefone', venda.telefone],
         [
@@ -238,25 +234,6 @@ export function buildVendaRomaneioTemplate(
       'VALOR TOTAL DA VENDA',
       dinheiro(venda.valorTotal),
     ),
-    secao('FINANCEIRO', [
-      ['Valor total', dinheiro(venda.valorTotal)],
-      [
-        'Valor recebido',
-        financeiro.temTitulo ? dinheiro(financeiro.pago) : null,
-      ],
-      [
-        'Saldo a receber',
-        financeiro.temTitulo && !financeiro.saldoEmAcordo
-          ? dinheiro(financeiro.saldo)
-          : null,
-      ],
-      [
-        'Saldo no acordo',
-        financeiro.saldoEmAcordo ? 'Ver ajuste negociado' : null,
-      ],
-      ['Situação', financeiro.situacao],
-    ]),
-    acordoSecao(financeiro),
     observacoes(venda.observacoes),
     assinatura(venda.usuarioResponsavelNome),
     {

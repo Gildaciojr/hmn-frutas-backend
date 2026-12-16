@@ -38,6 +38,7 @@ const compra: CompraRomaneioCompra = {
   placa: 'ABC1D23',
   modeloCaminhao: 'TRUCK',
   revisao: 3,
+  usuarioResponsavelNome: 'Responsável Sintético',
   icmsNoCalculo: true,
   transacoes: [
     {
@@ -68,6 +69,7 @@ const venda: VendaRomaneioData['venda'] = {
   tipoFrete: 'CIF',
   valorTotal: '600.00',
   placa: 'ABC1D23',
+  usuarioResponsavelNome: 'Responsável Sintético',
   icmsNoCalculo: true,
   transacoes: [{ valor: '600.00', valorPago: '0', valorRestante: '600.00' }],
 };
@@ -154,6 +156,43 @@ const casos: Caso[] = [
   { id: '13-nao-finito', icms: Infinity, temIcms: false, temNotas: false },
   { id: '14-invalido', icms: 'invalido', temIcms: false, temNotas: false },
 ];
+const financeiros = {
+  sem: [],
+  parcial: [
+    {
+      id: 'titulo-parcial',
+      valor: '500.00',
+      valorPago: '200.00',
+      valorRestante: '300.00',
+      vencimento: '2026-12-30',
+    },
+  ],
+  pago: [
+    {
+      id: 'titulo-pago',
+      valor: '500.00',
+      valorPago: '500.00',
+      valorRestante: '0',
+      vencimento: '2026-12-20',
+      statusFinanceiro: 'PAGO',
+    },
+  ],
+};
+const ciclo = ['sem', 'parcial', 'pago'] as const;
+const PROIBIDOS = [
+  'FINANCEIRO',
+  'Valor pago',
+  'Valor recebido',
+  'Saldo a pagar',
+  'Saldo a receber',
+  'Saldo no acordo',
+  'Situação',
+  'Vencimento',
+  'Pago',
+  'Pendente',
+  'Parcial',
+  'Sem título financeiro',
+];
 function textos(no: unknown): string[] {
   if (typeof no === 'string') return [no];
   if (Array.isArray(no)) return no.flatMap((item: unknown) => textos(item));
@@ -190,74 +229,83 @@ async function pdf(def: TDocumentDefinitions): Promise<Buffer> {
 }
 for (const tipo of ['compra', 'venda'] as const) {
   describe(`romaneio condicional real: ${tipo}`, () => {
-    it.each(casos)('$id', async (caso) => {
-      const total = caso.negociado
-        ? '777.77'
-        : tipo === 'compra'
-          ? '833.90'
-          : '600.00';
-      const campos = {
-        icmsOutros: caso.icms,
-        observacoes: caso.notas,
-        icmsNoCalculo: !caso.historico,
-        valorTotal: total,
-      };
-      const operacao =
-        tipo === 'compra' ? { ...compra, ...campos } : { ...venda, ...campos };
-      const antes = JSON.stringify(operacao);
-      const def =
-        tipo === 'compra'
-          ? buildCompraRomaneioTemplate({
-              empresa,
-              compra: { ...compra, ...campos },
-            })
-          : buildVendaRomaneioTemplate({
-              empresa,
-              venda: { ...venda, ...campos },
-            });
-      const texto = textos(def.content)
-        .join(' | ')
-        .replace(/\u00a0/g, ' ');
-      expect(
-        texto.includes(caso.historico ? 'ICMS informado' : 'ICMS descontado'),
-      ).toBe(caso.temIcms);
-      expect(texto.includes('OBSERVAÇÕES')).toBe(caso.temNotas);
-      if (caso.temNotas) expect(texto).toContain(caso.notas?.trim());
-      expect(texto).toContain(`R$ ${total.replace('.', ',')}`);
-      for (const rotulo of [
-        'Peso bruto',
-        'Peso líquido',
-        'Peso descontado',
-        'Frutas',
-        'Média por fruta',
-        'Preço por kg',
-        'FINANCEIRO',
-        'ABC1D23',
-        'Revisão 3',
-      ])
-        expect(texto).toContain(rotulo);
-      expect(JSON.stringify(operacao)).toBe(antes);
-      const buffer = await pdf(def);
-      expect(buffer.subarray(0, 5).toString()).toBe('%PDF-');
-      const output = process.env.HMN_ROMANEIOS_EVIDENCE_DIR;
-      if (output) {
-        fs.mkdirSync(output, { recursive: true });
-        fs.writeFileSync(path.join(output, `${tipo}-${caso.id}.pdf`), buffer);
-        fs.writeFileSync(
-          path.join(output, `${tipo}-${caso.id}.expected.json`),
-          JSON.stringify(
-            {
-              tipo,
-              ...caso,
-              total,
-              notas: caso.notas?.trim() ?? '',
-              operacaoPreservada: JSON.stringify(operacao) === antes,
-            },
-            null,
-            2,
-          ),
-        );
-      }
-    });
+    it.each(casos.map((caso, i) => ({ ...caso, fin: ciclo[i % 3] })))(
+      '$id',
+      async (caso) => {
+        const total = caso.negociado
+          ? '777.77'
+          : tipo === 'compra'
+            ? '833.90'
+            : '600.00';
+        const campos = {
+          icmsOutros: caso.icms,
+          observacoes: caso.notas,
+          icmsNoCalculo: !caso.historico,
+          valorTotal: total,
+        };
+        const transacoes = financeiros[caso.fin];
+        const operacao =
+          tipo === 'compra'
+            ? { ...compra, ...campos, transacoes }
+            : { ...venda, ...campos, transacoes };
+        const antes = JSON.stringify(operacao);
+        const def =
+          tipo === 'compra'
+            ? buildCompraRomaneioTemplate({
+                empresa,
+                compra: { ...compra, ...campos, transacoes },
+              })
+            : buildVendaRomaneioTemplate({
+                empresa,
+                venda: { ...venda, ...campos, transacoes },
+              });
+        const texto = textos(def.content)
+          .join(' | ')
+          .replace(/\u00a0/g, ' ');
+        expect(
+          texto.includes(caso.historico ? 'ICMS informado' : 'ICMS descontado'),
+        ).toBe(caso.temIcms);
+        expect(texto.includes('OBSERVAÇÕES')).toBe(caso.temNotas);
+        if (caso.temNotas) expect(texto).toContain(caso.notas?.trim());
+        expect(texto).toContain(`R$ ${total.replace('.', ',')}`);
+        for (const rotulo of [
+          'Peso bruto',
+          'Peso líquido',
+          'Peso descontado',
+          'Frutas',
+          'Média por fruta',
+          'Preço por kg',
+          'RESPONSÁVEL',
+          'Responsável Sintético',
+          'Assinatura / Carimbo',
+          'ABC1D23',
+          'Revisão 3',
+        ])
+          expect(texto).toContain(rotulo);
+        for (const proibido of PROIBIDOS) expect(texto).not.toContain(proibido);
+        expect(JSON.stringify(operacao)).toBe(antes);
+        const buffer = await pdf(def);
+        expect(buffer.subarray(0, 5).toString()).toBe('%PDF-');
+        const output = process.env.HMN_ROMANEIOS_EVIDENCE_DIR;
+        if (output) {
+          fs.mkdirSync(output, { recursive: true });
+          fs.writeFileSync(path.join(output, `${tipo}-${caso.id}.pdf`), buffer);
+          fs.writeFileSync(
+            path.join(output, `${tipo}-${caso.id}.expected.json`),
+            JSON.stringify(
+              {
+                tipo,
+                ...caso,
+                total,
+                notas: caso.notas?.trim() ?? '',
+                operacaoPreservada: JSON.stringify(operacao) === antes,
+              },
+              null,
+              2,
+            ),
+          );
+        }
+      },
+    );
   });
 }
