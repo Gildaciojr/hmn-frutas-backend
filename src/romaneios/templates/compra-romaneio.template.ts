@@ -4,7 +4,6 @@ import {
   assinatura,
   cabecalho,
   campos,
-  CORES,
   data,
   dataHora,
   destaque,
@@ -198,6 +197,8 @@ function politicaDesconto(compra: CompraRomaneioCompra): string | null {
   return null;
 }
 
+const TITULO = 'Comprovante de Carga — Particular de Compra';
+
 export function buildCompraRomaneioTemplate(
   dados: CompraRomaneioData,
 ): TDocumentDefinitions {
@@ -205,14 +206,12 @@ export function buildCompraRomaneioTemplate(
   const folha = compra.numeroFolha?.trim();
   const codigo = compra.id.slice(0, 8).toUpperCase();
   const referencia = folha ? `Folha ${folha}` : `Carga ${codigo}`;
-  const icms = Number(compra.icmsOutros ?? 0);
-  const temIcms = Number.isFinite(icms) && icms !== 0;
   const fornecedor = compra.fornecedor?.nome?.trim() || compra.cliente?.nome;
 
-  return documento(empresa, 'ROMANEIO DE COMPRA', referencia, [
+  return documento(empresa, TITULO, referencia, [
     cabecalho(
       empresa,
-      'ROMANEIO DE COMPRA',
+      TITULO,
       `Registrada em ${dataHora(new Date(compra.createdAt))}`,
     ),
     identificacao(referencia, compra.revisao ?? 0),
@@ -249,23 +248,11 @@ export function buildCompraRomaneioTemplate(
         ['Preço por kg', dinheiro(compra.precoKg)],
         ['Total bruto', dinheiro(compra.totalBruto)],
         ['Despesas', dinheiro(compra.despesas)],
-        [
-          compra.icmsNoCalculo ? 'ICMS descontado' : 'ICMS informado',
-          temIcms ? dinheiro(icms) : null,
-        ],
         ['Qualidade', compra.qualidadeFruta],
       ],
       'VALOR TOTAL DA COMPRA',
       dinheiro(compra.valorTotal),
     ),
-    temIcms && !compra.icmsNoCalculo
-      ? {
-          text: 'ICMS informado em registro anterior: não foi descontado do total.',
-          fontSize: 8,
-          color: CORES.rotulo,
-          margin: [0, 3, 0, 0],
-        }
-      : null,
     observacoes(compra.observacoes),
     assinatura(compra.usuarioResponsavelNome),
   ]);

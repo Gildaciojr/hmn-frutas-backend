@@ -294,9 +294,16 @@ export function cabecalho(
       },
       {
         columns: [
-          { text: titulo, fontSize: 15, bold: true, color: CORES.polpa },
+          {
+            text: titulo,
+            fontSize: 14,
+            bold: true,
+            color: CORES.polpa,
+            width: '*',
+          },
           {
             text: subtitulo,
+            width: 'auto',
             fontSize: 8,
             color: CORES.rotulo,
             alignment: 'right',

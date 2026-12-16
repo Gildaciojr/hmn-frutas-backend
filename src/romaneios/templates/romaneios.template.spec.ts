@@ -98,7 +98,7 @@ describe('romaneio de compra', () => {
   const impresso = imprimir(buildCompraRomaneioTemplate({ empresa, compra }));
 
   it('identifica a operação e a revisão', () => {
-    expect(impresso).toContain('ROMANEIO DE COMPRA');
+    expect(impresso).toContain('Comprovante de Carga — Particular de Compra');
     expect(impresso).toContain('Folha 145');
     expect(impresso).toContain('Revisão 3');
     expect(impresso).toContain('R$ 833,90');
@@ -121,7 +121,7 @@ describe('romaneio de venda', () => {
   const impresso = imprimir(buildVendaRomaneioTemplate({ empresa, venda }));
 
   it('traz somente os valores da venda', () => {
-    expect(impresso).toContain('ROMANEIO DE VENDA');
+    expect(impresso).toContain('Comprovante de Carga — Particular de Venda');
     expect(impresso).toContain('R$ 600,00');
     expect(impresso).toContain('Frete descontado');
     expect(impresso).toContain('10/12/2026');

@@ -157,6 +157,8 @@ export interface VendaRomaneioData {
   };
 }
 
+const TITULO = 'Comprovante de Carga — Particular de Venda';
+
 /** Romaneio de uma única venda: não traz peso integral, custo ou margem da compra. */
 export function buildVendaRomaneioTemplate(
   dados: VendaRomaneioData,
@@ -168,13 +170,15 @@ export function buildVendaRomaneioTemplate(
       ? `Pedido ${venda.numeroPedido.trim()}`
       : 'Venda sem número';
   const frete = Number(venda.freteTotal ?? 0);
-  const icms = Number(venda.icmsOutros ?? 0);
-  const temIcms = Number.isFinite(icms) && icms !== 0;
   const precoFrete = Number(venda.precoFrete ?? 0);
+  // Frete só aparece com valor informado e diferente de zero (nunca derivado de ICMS).
+  const temFreteTotal = Number.isFinite(frete) && frete !== 0;
+  const temPrecoFrete = Number.isFinite(precoFrete) && precoFrete !== 0;
+  const temFrete = temFreteTotal || temPrecoFrete;
   const emissao = `Registrada em ${dataHora(new Date(venda.createdAt))}`;
 
-  return documento(empresa, 'ROMANEIO DE VENDA', referencia, [
-    cabecalho(empresa, 'ROMANEIO DE VENDA', emissao),
+  return documento(empresa, TITULO, referencia, [
+    cabecalho(empresa, TITULO, emissao),
     identificacao(referencia, venda.revisao ?? 0),
     campos(
       [
@@ -223,13 +227,9 @@ export function buildVendaRomaneioTemplate(
           'Mercadoria',
           temValor(venda.valorMelancia) ? dinheiro(venda.valorMelancia) : null,
         ],
-        ['Frete descontado', frete > 0 ? dinheiro(frete) : null],
-        [
-          venda.icmsNoCalculo ? 'ICMS descontado' : 'ICMS informado',
-          temIcms ? dinheiro(icms) : null,
-        ],
-        ['Modalidade frete', venda.tipoFrete],
-        ['Preço do frete', precoFrete > 0 ? dinheiro(precoFrete) : null],
+        ['Frete descontado', temFreteTotal ? dinheiro(frete) : null],
+        ['Modalidade frete', temFrete ? venda.tipoFrete : null],
+        ['Preço do frete', temPrecoFrete ? dinheiro(precoFrete) : null],
       ],
       'VALOR TOTAL DA VENDA',
       dinheiro(venda.valorTotal),

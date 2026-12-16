@@ -262,9 +262,14 @@ for (const tipo of ['compra', 'venda'] as const) {
         const texto = textos(def.content)
           .join(' | ')
           .replace(/\u00a0/g, ' ');
-        expect(
-          texto.includes(caso.historico ? 'ICMS informado' : 'ICMS descontado'),
-        ).toBe(caso.temIcms);
+        // ICMS existe no sistema, mas nunca aparece no comprovante.
+        expect(texto).not.toMatch(/ICMS/i);
+        expect(texto).toContain(
+          tipo === 'compra'
+            ? 'Comprovante de Carga — Particular de Compra'
+            : 'Comprovante de Carga — Particular de Venda',
+        );
+        expect(texto).not.toMatch(/Romaneio de (compra|venda)/i);
         expect(texto.includes('OBSERVAÇÕES')).toBe(caso.temNotas);
         if (caso.temNotas) expect(texto).toContain(caso.notas?.trim());
         expect(texto).toContain(`R$ ${total.replace('.', ',')}`);
@@ -309,3 +314,42 @@ for (const tipo of ['compra', 'venda'] as const) {
     );
   });
 }
+
+describe('frete condicional e ICMS oculto nos comprovantes de venda', () => {
+  const imprimirVenda = (campos: Partial<VendaRomaneioData['venda']>) =>
+    textos(
+      buildVendaRomaneioTemplate({
+        empresa,
+        venda: { ...venda, ...campos },
+      }).content,
+    )
+      .join(' | ')
+      .replace(/\u00a0/g, ' ');
+
+  it('exibe o frete somente quando há valor informado e diferente de zero', () => {
+    const comFrete = imprimirVenda({
+      freteTotal: '75.00',
+      icmsOutros: '25.50',
+    });
+    expect(comFrete).toContain('Frete descontado');
+    expect(comFrete).toContain('Modalidade frete');
+    expect(comFrete).not.toMatch(/ICMS/i);
+
+    for (const zerado of [
+      { freteTotal: '0.00', precoFrete: '0', tipoFrete: 'CIF' },
+      { freteTotal: null, precoFrete: null, tipoFrete: 'FOB' },
+      { freteTotal: 0, precoFrete: 0, tipoFrete: 'CIF', icmsOutros: '25.50' },
+    ] as Partial<VendaRomaneioData['venda']>[]) {
+      const texto = imprimirVenda(zerado);
+      expect(texto).not.toMatch(/frete/i);
+      expect(texto).not.toMatch(/ICMS/i);
+      expect(texto).toContain('VALOR TOTAL DA VENDA');
+    }
+  });
+
+  it('exibe o preço do frete quando só ele foi informado', () => {
+    const texto = imprimirVenda({ freteTotal: null, precoFrete: '1.50' });
+    expect(texto).toContain('Preço do frete');
+    expect(texto).not.toContain('Frete descontado');
+  });
+});
