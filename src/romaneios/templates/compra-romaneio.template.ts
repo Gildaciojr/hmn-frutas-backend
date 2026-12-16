@@ -209,6 +209,7 @@ export function buildCompraRomaneioTemplate(
   const codigo = compra.id.slice(0, 8).toUpperCase();
   const referencia = folha ? `Folha ${folha}` : `Carga ${codigo}`;
   const icms = Number(compra.icmsOutros ?? 0);
+  const temIcms = Number.isFinite(icms) && icms !== 0;
   const fornecedor = compra.fornecedor?.nome?.trim() || compra.cliente?.nome;
 
   return documento(empresa, 'ROMANEIO DE COMPRA', referencia, [
@@ -253,14 +254,14 @@ export function buildCompraRomaneioTemplate(
         ['Despesas', dinheiro(compra.despesas)],
         [
           compra.icmsNoCalculo ? 'ICMS descontado' : 'ICMS informado',
-          icms > 0 ? dinheiro(icms) : null,
+          temIcms ? dinheiro(icms) : null,
         ],
         ['Qualidade', compra.qualidadeFruta],
       ],
       'VALOR TOTAL DA COMPRA',
       dinheiro(compra.valorTotal),
     ),
-    icms > 0 && !compra.icmsNoCalculo
+    temIcms && !compra.icmsNoCalculo
       ? {
           text: 'ICMS informado em registro anterior: não foi descontado do total.',
           fontSize: 8,

@@ -172,6 +172,7 @@ export function buildVendaRomaneioTemplate(
       : 'Venda sem número';
   const frete = Number(venda.freteTotal ?? 0);
   const icms = Number(venda.icmsOutros ?? 0);
+  const temIcms = Number.isFinite(icms) && icms !== 0;
   const precoFrete = Number(venda.precoFrete ?? 0);
   const emissao = `Registrada em ${dataHora(new Date(venda.createdAt))}`;
 
@@ -229,7 +230,7 @@ export function buildVendaRomaneioTemplate(
         ['Frete descontado', frete > 0 ? dinheiro(frete) : null],
         [
           venda.icmsNoCalculo ? 'ICMS descontado' : 'ICMS informado',
-          icms > 0 ? dinheiro(icms) : null,
+          temIcms ? dinheiro(icms) : null,
         ],
         ['Modalidade frete', venda.tipoFrete],
         ['Preço do frete', precoFrete > 0 ? dinheiro(precoFrete) : null],

@@ -1,0 +1,263 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import PdfPrinter from 'pdfmake';
+import { Prisma } from '@prisma/client';
+import type { TDocumentDefinitions } from 'pdfmake/interfaces';
+import {
+  buildCompraRomaneioTemplate,
+  type CompraRomaneioCompra,
+} from './compra-romaneio.template';
+import {
+  buildVendaRomaneioTemplate,
+  type VendaRomaneioData,
+} from './venda-romaneio.template';
+
+const empresa = {
+  nome: 'HMN FRUTAS',
+  telefone: 'Empresa sintética',
+  endereco: 'Uruana/GO',
+  email: 'sintetico@example.test',
+  responsaveis: 'Operador sintético',
+};
+const compra: CompraRomaneioCompra = {
+  id: 'abcdef12-0000-0000-0000-000000000000',
+  numeroFolha: '145',
+  createdAt: new Date('2026-12-14T12:00:00Z'),
+  dataCompra: '2026-12-10',
+  fornecedor: { nome: 'Fornecedor Sintético' },
+  fazendaFornecedor: { nome: 'Fazenda Sintética' },
+  kgBruto: 1000,
+  kgLiquido: 970,
+  descontoKgCalculado: 30,
+  quantidadeFrutas: 200,
+  mediaFruta: 4.85,
+  precoKg: '0.87',
+  totalBruto: '843.90',
+  despesas: '10.00',
+  valorTotal: '833.90',
+  placa: 'ABC1D23',
+  modeloCaminhao: 'TRUCK',
+  revisao: 3,
+  icmsNoCalculo: true,
+  transacoes: [
+    {
+      id: 'titulo-compra',
+      valor: '833.90',
+      valorPago: '0',
+      valorRestante: '833.90',
+    },
+  ],
+};
+const venda: VendaRomaneioData['venda'] = {
+  numeroRomaneio: '000001',
+  numeroPedido: '000002',
+  createdAt: new Date('2026-12-14T12:00:00Z'),
+  cliente: { nome: 'Cliente Sintético' },
+  compraOrigemNumeroFolha: '145',
+  revisao: 3,
+  quantidadeKg: 500,
+  pesoBruto: 530,
+  pesoDesconto: 30,
+  pesoLiquido: 500,
+  quantidadeFrutas: 100,
+  mediaFruta: 5,
+  precoMelancia: '1.35',
+  valorPorKg: '1.35',
+  valorMelancia: '675.00',
+  freteTotal: '75.00',
+  tipoFrete: 'CIF',
+  valorTotal: '600.00',
+  placa: 'ABC1D23',
+  icmsNoCalculo: true,
+  transacoes: [{ valor: '600.00', valorPago: '0', valorRestante: '600.00' }],
+};
+const notas =
+  'Entrega conferida — atenção à pesagem.\nSão João & café: ação, ç, nº 42.';
+const extensas = Array.from(
+  { length: 105 },
+  (_, i) =>
+    `Linha ${String(i + 1).padStart(3, '0')}: São João, ação e café; conferir a carga e preservar a observação integral.`,
+).join('\n');
+interface Caso {
+  id: string;
+  icms?: unknown;
+  notas?: string | null;
+  historico?: boolean;
+  negociado?: boolean;
+  temIcms: boolean;
+  temNotas: boolean;
+}
+const casos: Caso[] = [
+  { id: '01-ausentes', temIcms: false, temNotas: false },
+  { id: '02-zero-vazio', icms: 0, notas: '', temIcms: false, temNotas: false },
+  {
+    id: '03-zero-espacos',
+    icms: '0.00',
+    notas: ' \n\t ',
+    temIcms: false,
+    temNotas: false,
+  },
+  {
+    id: '04-somente-icms',
+    icms: 25.5,
+    notas: '',
+    temIcms: true,
+    temNotas: false,
+  },
+  { id: '05-somente-observacoes', notas, temIcms: false, temNotas: true },
+  { id: '06-ambos', icms: '25.50', notas, temIcms: true, temNotas: true },
+  {
+    id: '07-extensas',
+    icms: new Prisma.Decimal('25.50'),
+    notas: extensas,
+    temIcms: true,
+    temNotas: true,
+  },
+  {
+    id: '08-historico-vazio',
+    icms: null,
+    notas: null,
+    historico: true,
+    temIcms: false,
+    temNotas: false,
+  },
+  {
+    id: '09-historico-preenchido',
+    icms: new Prisma.Decimal('25.50'),
+    notas,
+    historico: true,
+    temIcms: true,
+    temNotas: true,
+  },
+  {
+    id: '10-negociado',
+    icms: '25.50',
+    notas,
+    negociado: true,
+    temIcms: true,
+    temNotas: true,
+  },
+  {
+    id: '11-decimal-zero',
+    icms: new Prisma.Decimal('0.00'),
+    notas: null,
+    temIcms: false,
+    temNotas: false,
+  },
+  {
+    id: '12-negativo-historico',
+    icms: '-25.50',
+    historico: true,
+    temIcms: true,
+    temNotas: false,
+  },
+  { id: '13-nao-finito', icms: Infinity, temIcms: false, temNotas: false },
+  { id: '14-invalido', icms: 'invalido', temIcms: false, temNotas: false },
+];
+function textos(no: unknown): string[] {
+  if (typeof no === 'string') return [no];
+  if (Array.isArray(no)) return no.flatMap((item: unknown) => textos(item));
+  if (no && typeof no === 'object')
+    return Object.entries(no).flatMap(([key, value]) =>
+      key === 'image' || typeof value === 'function' ? [] : textos(value),
+    );
+  return [];
+}
+const PdfPrinterClass = PdfPrinter as unknown as {
+  new (fonts: Record<string, unknown>): {
+    createPdfKitDocument: (
+      docDefinition: TDocumentDefinitions,
+    ) => NodeJS.ReadableStream & { end(): void };
+  };
+};
+async function pdf(def: TDocumentDefinitions): Promise<Buffer> {
+  const printer = new PdfPrinterClass({
+    Roboto: {
+      normal: 'Helvetica',
+      bold: 'Helvetica-Bold',
+      italics: 'Helvetica-Oblique',
+      bolditalics: 'Helvetica-BoldOblique',
+    },
+  });
+  const doc = printer.createPdfKitDocument(def);
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+    doc.end();
+  });
+}
+for (const tipo of ['compra', 'venda'] as const) {
+  describe(`romaneio condicional real: ${tipo}`, () => {
+    it.each(casos)('$id', async (caso) => {
+      const total = caso.negociado
+        ? '777.77'
+        : tipo === 'compra'
+          ? '833.90'
+          : '600.00';
+      const campos = {
+        icmsOutros: caso.icms,
+        observacoes: caso.notas,
+        icmsNoCalculo: !caso.historico,
+        valorTotal: total,
+      };
+      const operacao =
+        tipo === 'compra' ? { ...compra, ...campos } : { ...venda, ...campos };
+      const antes = JSON.stringify(operacao);
+      const def =
+        tipo === 'compra'
+          ? buildCompraRomaneioTemplate({
+              empresa,
+              compra: { ...compra, ...campos },
+            })
+          : buildVendaRomaneioTemplate({
+              empresa,
+              venda: { ...venda, ...campos },
+            });
+      const texto = textos(def.content)
+        .join(' | ')
+        .replace(/\u00a0/g, ' ');
+      expect(
+        texto.includes(caso.historico ? 'ICMS informado' : 'ICMS descontado'),
+      ).toBe(caso.temIcms);
+      expect(texto.includes('OBSERVAÇÕES')).toBe(caso.temNotas);
+      if (caso.temNotas) expect(texto).toContain(caso.notas?.trim());
+      expect(texto).toContain(`R$ ${total.replace('.', ',')}`);
+      for (const rotulo of [
+        'Peso bruto',
+        'Peso líquido',
+        'Peso descontado',
+        'Frutas',
+        'Média por fruta',
+        'Preço por kg',
+        'FINANCEIRO',
+        'ABC1D23',
+        'Revisão 3',
+      ])
+        expect(texto).toContain(rotulo);
+      expect(JSON.stringify(operacao)).toBe(antes);
+      const buffer = await pdf(def);
+      expect(buffer.subarray(0, 5).toString()).toBe('%PDF-');
+      const output = process.env.HMN_ROMANEIOS_EVIDENCE_DIR;
+      if (output) {
+        fs.mkdirSync(output, { recursive: true });
+        fs.writeFileSync(path.join(output, `${tipo}-${caso.id}.pdf`), buffer);
+        fs.writeFileSync(
+          path.join(output, `${tipo}-${caso.id}.expected.json`),
+          JSON.stringify(
+            {
+              tipo,
+              ...caso,
+              total,
+              notas: caso.notas?.trim() ?? '',
+              operacaoPreservada: JSON.stringify(operacao) === antes,
+            },
+            null,
+            2,
+          ),
+        );
+      }
+    });
+  });
+}
