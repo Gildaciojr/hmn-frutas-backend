@@ -217,13 +217,6 @@ export function buildVendaRomaneioTemplate(
         // O número principal já é o romaneio: o pedido só aparece se for outro identificador.
         ['Pedido', pedidoDistinto ? venda.numeroPedido : null],
         ['Telefone', venda.telefone],
-        [
-          'Carga de origem',
-          venda.compraOrigemNumeroFolha?.trim()
-            ? `Folha ${venda.compraOrigemNumeroFolha.trim()}`
-            : (venda.compraOrigemId?.slice(0, 8).toUpperCase() ?? null),
-        ],
-        ['Data da compra', data(venda.compraOrigem?.dataCompra)],
         ['Produto', venda.produto],
         ['Qualidade', venda.qualidade],
       ],
@@ -254,9 +247,7 @@ export function buildVendaRomaneioTemplate(
         ],
         [
           'Valor do frete',
-          temFreteTotal
-            ? `${dinheiro(frete)} (${maisFrete ? 'acrescido ao total' : 'descontado do total'})`
-            : null,
+          temFreteTotal ? dinheiro(frete) : null,
         ],
         [
           adiantamentoAplicado ? 'Adiantamento' : 'Adiantamento informado',

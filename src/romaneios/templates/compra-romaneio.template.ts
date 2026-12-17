@@ -230,7 +230,6 @@ export function buildCompraRomaneioTemplate(
     campos(
       [
         ['Fornecedor', fornecedor],
-        ['Data da compra', data(compra.dataCompra)],
         ['Fazenda', compra.fazendaFornecedor?.nome],
         ['CPF/CNPJ', documentoInformado(compra.fornecedor?.documento)],
         ['Telefone', compra.fornecedor?.telefone],

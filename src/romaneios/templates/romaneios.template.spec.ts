@@ -124,7 +124,8 @@ describe('romaneio de venda', () => {
     expect(impresso).toContain('Comprovante de Carga — Particular de Venda');
     expect(impresso).toContain('R$ 600,00');
     expect(impresso).toContain('Valor do frete');
-    expect(impresso).toContain('10/12/2026');
+    expect(impresso).toContain('12/12/2026');
+    for (const t of ['Data da compra', 'Carga de origem', '10/12/2026']) expect(impresso).not.toContain(t);
   });
 
   it('não expõe custo, total nem margem da compra de origem', () => {

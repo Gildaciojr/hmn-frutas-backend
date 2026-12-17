@@ -372,9 +372,11 @@ describe('frete condicional e ICMS oculto nos comprovantes de venda', () => {
 
   it('exibe a modalidade e a composição de cada fórmula (exemplos do contratante)', () => {
     const colocada = imprimirVenda({ modalidadeVenda: 'VENDA_COLOCADA', pesoLiquido: 20000, precoMelancia: '1.50', valorMelancia: '30000', freteTotal: '6000', icmsOutros: '1000', icmsNoCalculo: true, valorTotal: '23000' });
-    for (const t of ['Venda colocada', 'Valor bruto colocado', 'R$ 30.000,00', 'descontado do total', 'R$ 23.000,00']) expect(colocada).toContain(t);
+    for (const t of ['Venda colocada', 'Valor bruto colocado', 'R$ 30.000,00', 'R$ 23.000,00']) expect(colocada).toContain(t);
+    for (const t of ['descontado do total', 'acrescido ao total', 'Data da compra', 'Carga de origem']) expect(colocada).not.toContain(t);
     const mais = imprimirVenda({ modalidadeVenda: 'VENDA_MAIS_FRETE', pesoLiquido: 20000, precoMelancia: '1.20', valorMelancia: '24000', freteTotal: '6000', icmsOutros: '1000', icmsNoCalculo: true, valorTotal: '29000' });
-    for (const t of ['Venda + frete', 'Mercadoria', 'R$ 24.000,00', 'acrescido ao total', 'Adiantamento', 'R$ 29.000,00']) expect(mais).toContain(t);
+    for (const t of ['Venda + frete', 'Mercadoria', 'R$ 24.000,00', 'Valor do frete', 'R$ 6.000,00', 'Adiantamento', 'R$ 29.000,00']) expect(mais).toContain(t);
+    for (const t of ['descontado do total', 'acrescido ao total', 'Data da compra', 'Carga de origem']) expect(mais).not.toContain(t);
     expect(mais).not.toContain('Adiantamento informado');
     expect(mais).not.toContain('Frete descontado');
   });
