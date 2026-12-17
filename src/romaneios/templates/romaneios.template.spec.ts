@@ -123,7 +123,7 @@ describe('romaneio de venda', () => {
   it('traz somente os valores da venda', () => {
     expect(impresso).toContain('Comprovante de Carga — Particular de Venda');
     expect(impresso).toContain('R$ 600,00');
-    expect(impresso).toContain('Frete descontado');
+    expect(impresso).toContain('Valor do frete');
     expect(impresso).toContain('10/12/2026');
   });
 

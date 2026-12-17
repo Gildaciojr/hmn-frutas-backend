@@ -331,8 +331,10 @@ describe('frete condicional e ICMS oculto nos comprovantes de venda', () => {
       freteTotal: '75.00',
       icmsOutros: '25.50',
     });
-    expect(comFrete).toContain('Frete descontado');
+    expect(comFrete).toContain('Valor do frete');
+    expect(comFrete).not.toContain('Frete descontado');
     expect(comFrete).toContain('Modalidade frete');
+    expect(comFrete).toContain('Adiantamento');
     expect(comFrete).not.toMatch(/ICMS/i);
 
     for (const zerado of [
@@ -351,5 +353,48 @@ describe('frete condicional e ICMS oculto nos comprovantes de venda', () => {
     const texto = imprimirVenda({ freteTotal: null, precoFrete: '1.50' });
     expect(texto).toContain('Preço do frete');
     expect(texto).not.toContain('Frete descontado');
+  });
+
+  it('mostra o adiantamento só quando preenchido e aplicado no total', () => {
+    const com = imprimirVenda({ freteTotal: '8000', icmsOutros: '1000.00', icmsNoCalculo: true });
+    expect(com).toContain('Adiantamento');
+    expect(com).toContain('R$ 1.000,00');
+    for (const ausente of [{ icmsOutros: null }, { icmsOutros: '0' }, { icmsOutros: '1000', icmsNoCalculo: false }] as Partial<VendaRomaneioData['venda']>[]) {
+      expect(imprimirVenda(ausente)).not.toContain('Adiantamento');
+    }
+  });
+
+  it('omite CPF/CNPJ ausente ou composto por zeros e mantém o informado', () => {
+    for (const vazio of ['', '   ', '00000000000', '00000000000000', '000.000.000-00', '00.000.000/0000-00']) {
+      const texto = imprimirVenda({ clienteDocumentoSnapshot: vazio, cliente: { nome: 'Cliente Sintético', cpf: null, cnpj: null } });
+      expect(texto).not.toContain('CPF/CNPJ');
+    }
+    const informado = imprimirVenda({ clienteDocumentoSnapshot: '000.000.000-00', cliente: { nome: 'Cliente Sintético', cpf: '123.456.789-09' } });
+    expect(informado).toContain('123.456.789-09');
+  });
+
+  it('não repete o pedido quando é igual ao romaneio, mas preserva se forem diferentes', () => {
+    const igual = imprimirVenda({ numeroRomaneio: '000045', numeroPedido: '45' });
+    expect(igual).not.toMatch(/\| Pedido \|/);
+    const diferente = imprimirVenda({ numeroRomaneio: '000045', numeroPedido: '98765' });
+    expect(diferente).toContain('Pedido');
+    expect(diferente).toContain('98765');
+  });
+
+  it('conferência dos casos 008982 e 008981 usa o total persistido', () => {
+    const a = imprimirVenda({ pesoLiquido: 17060, precoMelancia: '1.50', valorMelancia: '25590', freteTotal: '8000', icmsOutros: '1000', icmsNoCalculo: true, valorTotal: '16590' });
+    for (const t of ['R$ 25.590,00', 'R$ 8.000,00', 'R$ 1.000,00', 'R$ 16.590,00']) expect(a).toContain(t);
+    const b = imprimirVenda({ pesoLiquido: 17690, precoMelancia: '1.50', valorMelancia: '26535', freteTotal: '4000', icmsOutros: null, valorTotal: '22535' });
+    for (const t of ['R$ 26.535,00', 'R$ 4.000,00', 'R$ 22.535,00']) expect(b).toContain(t);
+    expect(b).not.toContain('Adiantamento');
+  });
+});
+
+describe('comprovante de compra sem identificador interno', () => {
+  it('omite Identificador e Controle interno mesmo preenchidos', () => {
+    const texto = textos(buildCompraRomaneioTemplate({ empresa, compra: { ...compra, controleInterno: true } }).content).join(' | ');
+    expect(texto).not.toContain('Identificador');
+    expect(texto).not.toContain('Controle interno');
+    expect(texto).toContain('VALOR TOTAL DA COMPRA');
   });
 });

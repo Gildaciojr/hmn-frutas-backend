@@ -83,6 +83,22 @@ const numero = (valor: unknown): number => {
 export const temValor = (valor: unknown): boolean =>
   valor !== null && valor !== undefined && valor !== '';
 
+/** CPF/CNPJ opcional: ausente, vazio ou composto só por zeros (placeholder) não é impresso. */
+export const documentoInformado = (valor?: string | null): string | null => {
+  const texto = valor?.trim();
+  if (!texto) return null;
+  const digitos = texto.replace(/\D/g, '');
+  if (!digitos || /^0+$/.test(digitos)) return null;
+  return texto;
+};
+
+/** Valor monetário opcional: só existe quando informado e diferente de zero. */
+export const valorOpcional = (valor: unknown): number | null => {
+  if (!temValor(valor)) return null;
+  const n = Number(valor);
+  return Number.isFinite(n) && n !== 0 ? n : null;
+};
+
 export const dinheiro = (valor: unknown): string =>
   numero(valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 

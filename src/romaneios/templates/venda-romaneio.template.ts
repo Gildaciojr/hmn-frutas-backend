@@ -9,6 +9,7 @@ import {
   dataHora,
   destaque,
   dinheiro,
+  documentoInformado,
   documento,
   identificacao,
   observacoes,
@@ -16,6 +17,7 @@ import {
   secao,
   temValor,
   type TituloFinanceiro,
+  valorOpcional,
   veiculo,
 } from './documento-base';
 
@@ -175,6 +177,16 @@ export function buildVendaRomaneioTemplate(
   const temFreteTotal = Number.isFinite(frete) && frete !== 0;
   const temPrecoFrete = Number.isFinite(precoFrete) && precoFrete !== 0;
   const temFrete = temFreteTotal || temPrecoFrete;
+  const normalizarNumero = (valor?: string | null): string =>
+    (valor ?? '').trim().replace(/^0+/, '');
+  const pedidoDistinto =
+    Boolean(venda.numeroPedido?.trim()) &&
+    (!venda.numeroRomaneio?.trim() ||
+      normalizarNumero(venda.numeroPedido) !==
+        normalizarNumero(venda.numeroRomaneio));
+  // Adiantamento (campo ICMS/outros): só quando efetivamente aplicado no total persistido.
+  const adiantamento =
+    venda.icmsNoCalculo === false ? null : valorOpcional(venda.icmsOutros);
   const emissao = `Registrada em ${dataHora(new Date(venda.createdAt))}`;
 
   return documento(empresa, TITULO, referencia, [
@@ -186,11 +198,12 @@ export function buildVendaRomaneioTemplate(
         ['Data da venda', data(venda.dataVenda ?? venda.createdAt)],
         [
           'CPF/CNPJ',
-          venda.clienteDocumentoSnapshot ??
-            venda.cliente.cpf ??
-            venda.cliente.cnpj,
+          documentoInformado(venda.clienteDocumentoSnapshot) ??
+            documentoInformado(venda.cliente.cpf) ??
+            documentoInformado(venda.cliente.cnpj),
         ],
-        ['Pedido', venda.numeroPedido],
+        // O número principal já é o romaneio: o pedido só aparece se for outro identificador.
+        ['Pedido', pedidoDistinto ? venda.numeroPedido : null],
         ['Telefone', venda.telefone],
         [
           'Carga de origem',
@@ -209,7 +222,7 @@ export function buildVendaRomaneioTemplate(
       ['Placa', venda.placa],
       ['Motorista', venda.motoristaNome],
       ['Telefone', venda.motoristaTelefone],
-      ['CPF motorista', venda.motoristaCpf],
+      ['CPF motorista', documentoInformado(venda.motoristaCpf)],
       ['Destino', venda.destino],
       ['Cidade', venda.cidade],
       ['Local de entrega', venda.localEntrega],
@@ -227,7 +240,8 @@ export function buildVendaRomaneioTemplate(
           'Mercadoria',
           temValor(venda.valorMelancia) ? dinheiro(venda.valorMelancia) : null,
         ],
-        ['Frete descontado', temFreteTotal ? dinheiro(frete) : null],
+        ['Valor do frete', temFreteTotal ? dinheiro(frete) : null],
+        ['Adiantamento', adiantamento !== null ? dinheiro(adiantamento) : null],
         ['Modalidade frete', temFrete ? venda.tipoFrete : null],
         ['Preço do frete', temPrecoFrete ? dinheiro(precoFrete) : null],
       ],
