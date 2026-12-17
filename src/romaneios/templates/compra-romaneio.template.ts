@@ -9,6 +9,7 @@ import {
   destaque,
   dinheiro,
   documentoInformado,
+  mesmoValor,
   valorOpcional,
   documento,
   identificacao,
@@ -208,6 +209,15 @@ export function buildCompraRomaneioTemplate(
   const folha = compra.numeroFolha?.trim();
   const codigo = compra.id.slice(0, 8).toUpperCase();
   const referencia = folha ? `Folha ${folha}` : `Carga ${codigo}`;
+  // "Adiantamento" só quando o total persistido o deduz de fato; senão fica explícito que é apenas informado.
+  const adiantamento = valorOpcional(compra.icmsOutros);
+  const adiantamentoAplicado =
+    adiantamento !== null &&
+    compra.icmsNoCalculo !== false &&
+    mesmoValor(
+      Number(compra.totalBruto) - Number(compra.despesas ?? 0) - adiantamento,
+      compra.valorTotal,
+    );
   const fornecedor = compra.fornecedor?.nome?.trim() || compra.cliente?.nome;
 
   return documento(empresa, TITULO, referencia, [
@@ -252,10 +262,12 @@ export function buildCompraRomaneioTemplate(
           valorOpcional(compra.despesas) !== null ? dinheiro(compra.despesas) : null,
         ],
         [
-          'Adiantamento',
-          compra.icmsNoCalculo !== false && valorOpcional(compra.icmsOutros) !== null
-            ? dinheiro(compra.icmsOutros)
-            : null,
+          adiantamentoAplicado ? 'Adiantamento' : 'Adiantamento informado',
+          adiantamento === null
+            ? null
+            : adiantamentoAplicado
+              ? dinheiro(adiantamento)
+              : `${dinheiro(adiantamento)} (não deduzido do total negociado)`,
         ],
         ['Qualidade', compra.qualidadeFruta],
       ],

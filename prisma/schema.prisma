@@ -63,6 +63,12 @@ enum TipoFreteVenda {
   FOB
 }
 
+// Modalidade comercial do preço (não é responsabilidade logística CIF/FOB).
+enum ModalidadeVenda {
+  VENDA_COLOCADA
+  VENDA_MAIS_FRETE
+}
+
 enum StatusVenda {
   ABERTA
   FATURADA
@@ -474,6 +480,8 @@ model Venda {
   destino String?
 
   tipoFrete TipoFreteVenda?
+
+  modalidadeVenda ModalidadeVenda @default(VENDA_COLOCADA)
 
   //////////////////////////////////////////////////
   // CAMINHÃO

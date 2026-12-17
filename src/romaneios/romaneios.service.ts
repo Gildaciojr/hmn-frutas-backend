@@ -175,19 +175,12 @@ export class RomaneiosService {
     // MARCA PDF GERADO
     ////////////////////////////////////////////////////////
 
-    // Só a primeira emissão grava o marcador: cada UPDATE em Venda avança a revisão operacional
-    // (trigger), e reemitir o comprovante não pode invalidar a versão de um formulário de edição aberto.
-    if (!venda.pdfGeradoEm) {
-      await this.prisma.venda.update({
-        where: {
-          id: venda.id,
-        },
-
-        data: {
-          pdfGeradoEm: new Date(),
-        },
-      });
-    }
+    // Só a primeira emissão grava o marcador, de forma atômica (updateMany condicionado a pdfGeradoEm nulo):
+    // emissões concorrentes não avançam a revisão duas vezes e reemitir não invalida edições abertas.
+    await this.prisma.venda.updateMany({
+      where: { id: venda.id, pdfGeradoEm: null },
+      data: { pdfGeradoEm: new Date() },
+    });
 
     ////////////////////////////////////////////////////////
     // PDF DOC

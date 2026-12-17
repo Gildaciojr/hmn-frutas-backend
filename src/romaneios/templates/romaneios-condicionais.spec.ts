@@ -355,13 +355,28 @@ describe('frete condicional e ICMS oculto nos comprovantes de venda', () => {
     expect(texto).not.toContain('Frete descontado');
   });
 
-  it('mostra o adiantamento só quando preenchido e aplicado no total', () => {
-    const com = imprimirVenda({ freteTotal: '8000', icmsOutros: '1000.00', icmsNoCalculo: true });
+  it('mostra o adiantamento só quando preenchido e deduzido do total persistido', () => {
+    const base = { valorMelancia: '25590', freteTotal: '8000', icmsOutros: '1000.00', icmsNoCalculo: true, valorTotal: '16590' };
+    const com = imprimirVenda(base);
     expect(com).toContain('Adiantamento');
+    expect(com).not.toContain('Adiantamento informado');
     expect(com).toContain('R$ 1.000,00');
-    for (const ausente of [{ icmsOutros: null }, { icmsOutros: '0' }, { icmsOutros: '1000', icmsNoCalculo: false }] as Partial<VendaRomaneioData['venda']>[]) {
-      expect(imprimirVenda(ausente)).not.toContain('Adiantamento');
+    for (const ausente of [{ icmsOutros: null }, { icmsOutros: '0' }] as Partial<VendaRomaneioData['venda']>[]) {
+      expect(imprimirVenda({ ...base, ...ausente })).not.toContain('Adiantamento');
     }
+    // MANTER o valor negociado: adiantamento informado mas não deduzido => condição explícita.
+    const mantido = imprimirVenda({ ...base, valorTotal: '17590' });
+    expect(mantido).toContain('Adiantamento informado');
+    expect(mantido).toContain('não deduzido do total negociado');
+  });
+
+  it('exibe a modalidade e a composição de cada fórmula (exemplos do contratante)', () => {
+    const colocada = imprimirVenda({ modalidadeVenda: 'VENDA_COLOCADA', pesoLiquido: 20000, precoMelancia: '1.50', valorMelancia: '30000', freteTotal: '6000', icmsOutros: '1000', icmsNoCalculo: true, valorTotal: '23000' });
+    for (const t of ['Venda colocada', 'Valor bruto colocado', 'R$ 30.000,00', 'descontado do total', 'R$ 23.000,00']) expect(colocada).toContain(t);
+    const mais = imprimirVenda({ modalidadeVenda: 'VENDA_MAIS_FRETE', pesoLiquido: 20000, precoMelancia: '1.20', valorMelancia: '24000', freteTotal: '6000', icmsOutros: '1000', icmsNoCalculo: true, valorTotal: '29000' });
+    for (const t of ['Venda + frete', 'Mercadoria', 'R$ 24.000,00', 'acrescido ao total', 'Adiantamento', 'R$ 29.000,00']) expect(mais).toContain(t);
+    expect(mais).not.toContain('Adiantamento informado');
+    expect(mais).not.toContain('Frete descontado');
   });
 
   it('omite CPF/CNPJ ausente ou composto por zeros e mantém o informado', () => {

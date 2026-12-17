@@ -99,6 +99,10 @@ export const valorOpcional = (valor: unknown): number | null => {
   return Number.isFinite(n) && n !== 0 ? n : null;
 };
 
+/** Compara valores monetários em centavos (evita erro de ponto flutuante). */
+export const mesmoValor = (a: unknown, b: unknown): boolean =>
+  Math.round(Number(a) * 100) === Math.round(Number(b) * 100);
+
 export const dinheiro = (valor: unknown): string =>
   numero(valor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 

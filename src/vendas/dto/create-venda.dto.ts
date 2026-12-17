@@ -15,6 +15,7 @@ import {
   ModeloCaminhao,
   StatusPagamento,
   TipoFreteVenda,
+  ModalidadeVenda,
 } from '@prisma/client';
 import { ConfirmacaoComercial } from '../../common/utils/commercial-confirmation';
 
@@ -96,6 +97,11 @@ export class CreateVendaDto {
   @IsOptional()
   @IsEnum(TipoFreteVenda)
   tipoFrete?: TipoFreteVenda;
+
+  /** Modalidade comercial; ausente = VENDA_COLOCADA na criação e preserva o persistido na edição. */
+  @IsOptional()
+  @IsEnum(ModalidadeVenda)
+  modalidadeVenda?: ModalidadeVenda;
 
   //////////////////////////////////////////////////
   // CAMINHÃO
