@@ -77,6 +77,7 @@ export class FinanceiroService {
 
           _sum: {
             valor: true,
+            valorBaixado: true,
           },
 
           _count: true,
@@ -95,6 +96,7 @@ export class FinanceiroService {
 
           _sum: {
             valor: true,
+            valorBaixado: true,
           },
 
           _count: true,
@@ -184,9 +186,9 @@ export class FinanceiroService {
     const totalAPagar = Number(pagar._sum.valorRestante ?? 0);
     const originaisAcordados = await tx.transacao.findMany({ where: { substituidaPorAcordoId: { not: null } }, select: { tipo: true, valorPago: true } });
     const pagosAnteriores = (tipo: TipoTransacao) => originaisAcordados.filter(t => t.tipo === tipo).reduce((sum, t) => sum.add(t.valorPago ?? 0), new Prisma.Decimal(0)).toNumber();
-    const totalEntradas = Number(entradasResult._sum.valor ?? 0) + pagosAnteriores(TipoTransacao.ENTRADA);
+    const totalEntradas = (Number(entradasResult._sum.valor ?? 0) - Number(entradasResult._sum.valorBaixado ?? 0)) + pagosAnteriores(TipoTransacao.ENTRADA);
 
-    const totalSaidas = Number(saidasResult._sum.valor ?? 0) + pagosAnteriores(TipoTransacao.SAIDA);
+    const totalSaidas = (Number(saidasResult._sum.valor ?? 0) - Number(saidasResult._sum.valorBaixado ?? 0)) + pagosAnteriores(TipoTransacao.SAIDA);
 
     ////////////////////////////////////////////////////////////
     // ESTOQUE REAL
@@ -638,6 +640,7 @@ export class FinanceiroService {
 
           _sum: {
             valor: true,
+            valorBaixado: true,
           },
         }),
 
@@ -655,6 +658,7 @@ export class FinanceiroService {
 
           _sum: {
             valor: true,
+            valorBaixado: true,
           },
         }),
 
@@ -730,9 +734,9 @@ export class FinanceiroService {
     // TOTAIS
     ////////////////////////////////////////////////////////////
 
-    const totalEntradas = Number(entradasResult._sum.valor ?? 0) + transacoes.filter(t => t.substituidaPorAcordoId && t.tipo === TipoTransacao.ENTRADA).reduce((sum,t)=>sum.add(t.valorPago ?? 0), new Prisma.Decimal(0)).toNumber();
+    const totalEntradas = (Number(entradasResult._sum.valor ?? 0) - Number(entradasResult._sum.valorBaixado ?? 0)) + transacoes.filter(t => t.substituidaPorAcordoId && t.tipo === TipoTransacao.ENTRADA).reduce((sum,t)=>sum.add(t.valorPago ?? 0), new Prisma.Decimal(0)).toNumber();
 
-    const totalSaidas = Number(saidasResult._sum.valor ?? 0) + transacoes.filter(t => t.substituidaPorAcordoId && t.tipo === TipoTransacao.SAIDA).reduce((sum,t)=>sum.add(t.valorPago ?? 0), new Prisma.Decimal(0)).toNumber();
+    const totalSaidas = (Number(saidasResult._sum.valor ?? 0) - Number(saidasResult._sum.valorBaixado ?? 0)) + transacoes.filter(t => t.substituidaPorAcordoId && t.tipo === TipoTransacao.SAIDA).reduce((sum,t)=>sum.add(t.valorPago ?? 0), new Prisma.Decimal(0)).toNumber();
 
     ////////////////////////////////////////////////////////////
     // TOTAL PAGO
@@ -1524,6 +1528,8 @@ export class FinanceiroService {
       throw new ConflictException('Título de venda deve ser ENTRADA');
     if (transacao.statusFinanceiro === StatusFinanceiro.CANCELADO)
       throw new ConflictException('Título cancelado não recebe pagamentos');
+    if (transacao.statusFinanceiro === StatusFinanceiro.BAIXADO)
+      throw new ConflictException('O saldo deste título foi encerrado; não há valor pendente para receber ou pagar.');
     if (transacao.vendaId && !transacao.clienteId)
       throw new BadRequestException(
         'Vincule um cliente à venda antes de registrar pagamento',

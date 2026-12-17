@@ -1,4 +1,5 @@
 import { requireAuditReason } from '../gestao/audit-context';
+import { assertAdminActor, somaPagamentos } from '../common/utils/gestao-saldo';
 import { DuplicateDocumentRejection } from '../common/utils/intention-rejection';
 import { originAvailability } from '../common/utils/stock-transaction';
 import { DocumentKind, reserveDocumentNumber } from '../common/utils/document-number';
@@ -24,6 +25,7 @@ import {
 
 import {
   assertFinancialConsistency,
+  financialProjection,
 } from '../financeiro/financial-state';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -506,13 +508,11 @@ export class ComprasService {
         ),
       );
 
-      if (
-        Number(transacao.valorPago ?? 0) > 0 ||
-        transacao.pagamentos.length > 0
-      ) {
-        throw new BadRequestException(
-          'Esta compra possui pagamentos registrados e não pode ser editada',
-        );
+      const pagosTitulo = somaPagamentos(transacao);
+      const comPagamento = pagosTitulo.gt(0);
+      if (comPagamento) {
+        await assertAdminActor(tx, 'Corrigir uma compra com pagamento exige perfil administrativo.');
+        requireAuditReason();
       }
 
       const fornecedorId =
@@ -675,6 +675,12 @@ export class ComprasService {
       assertDerivedValue(data.totalBruto, totalBruto, 'Total bruto', true);
       assertMoney(totalBruto, 'Total bruto', true);
       assertMoney(valorTotal, 'Valor final', true);
+      const valorMuda = alteracaoFinanceira && !valorTotal.eq(transacao.valor);
+      if (valorMuda && new Prisma.Decimal(transacao.valorBaixado ?? 0).gt(0))
+        throw new ConflictException('O saldo desta compra já foi encerrado. Alterar o valor exige reabertura formal, que ainda não está habilitada.');
+      if (valorMuda && comPagamento && data.confirmarComPagamentos !== true)
+        throw new ConflictException({ code: 'CONFIRMACAO_PAGAMENTOS', message: 'Esta compra já recebeu pagamentos. Confirme a correção para recalcular o saldo sem alterar o caixa.' });
+      const projecao = financialProjection(valorTotal, pagosTitulo, new Prisma.Decimal(transacao.valorBaixado ?? 0));
 
       const numeroFolha =
         data.numeroFolha !== undefined
@@ -787,7 +793,16 @@ export class ComprasService {
         },
 
         data: {
-          ...(alteracaoFinanceira ? { valor: valorTotal, valorRestante: valorTotal } : {}),
+          ...(alteracaoFinanceira
+            ? {
+                valor: valorTotal,
+                valorOriginal: transacao.valorOriginal ?? transacao.valor,
+                valorPago: projecao.valorPago,
+                valorRestante: projecao.valorRestante,
+                valorExcedente: projecao.valorExcedente,
+                statusFinanceiro: projecao.statusFinanceiro,
+              }
+            : {}),
 
           fornecedorId,
 

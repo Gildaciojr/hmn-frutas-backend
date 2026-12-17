@@ -22,6 +22,11 @@ const decimal = (value: number) => new Prisma.Decimal(value);
 function title(id = 't1', overrides: Partial<Transacao> = {}): Transacao {
   return {
     acordoOrigemId: null,
+    valorBaixado: new Prisma.Decimal(0),
+    baixadoEm: null,
+    baixaMotivo: null,
+    valorExcedente: new Prisma.Decimal(0),
+    valorOriginal: null,
     substituidaPorAcordoId: null,
     id,
     revisao: 0,
@@ -496,13 +501,14 @@ describe('conservative sale cancellation and legacy statuses', () => {
     expect(Number(f.state.titles[0].valorRestante)).toBe(0);
     expect(f.state.events).toHaveLength(0);
   });
-  it.each([10, 100])('blocks cancellation with payment %s', async (amount) => {
+  it.each([10, 100])('requires explicit cash decisions to cancel a sale with payment %s', async (amount) => {
     const f = await fixture(
       [title('t1', financialProjection(decimal(100), decimal(amount)))],
       [event('t1', amount)],
     );
+    // 06IJ.9: pagamento deixa de bloquear; sem decisão explícita de estoque e saldo o comando é recusado e nada muda.
     await expect(f.vendas.cancelarVenda('sale')).rejects.toBeInstanceOf(
-      ConflictException,
+      BadRequestException,
     );
     expect(f.state.sale.status).toBe('ABERTA');
     expect(f.state.events).toHaveLength(1);

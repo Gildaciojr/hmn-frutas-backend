@@ -111,6 +111,11 @@ function title(
 ): Transacao & { pagamentos: ReturnType<typeof payment>[] } {
   return {
     acordoOrigemId: null,
+    valorBaixado: new Prisma.Decimal(0),
+    baixadoEm: null,
+    baixaMotivo: null,
+    valorExcedente: new Prisma.Decimal(0),
+    valorOriginal: null,
     substituidaPorAcordoId: null,
     id,
     tipo,
@@ -308,10 +313,13 @@ describe('customer, supplier and financial read models', () => {
         ultimaVenda: newer,
         ultimoPagamento: new Date('2026-10-03T11:00:00Z'),
       });
+      // Vendas canceladas permanecem identificadas no histórico, fora dos totais comerciais.
       expect(report.operacoes.map((item) => item.id)).toEqual([
         'sale-new',
         'sale-old',
+        'sale-cancelled',
       ]);
+      expect(report.operacoes.find((item) => item.id === 'sale-cancelled')?.status).toBe('CANCELADA');
       expect(
         report.financeiro.titulos.every((item) => !item.id.startsWith('out-')),
       ).toBe(true);

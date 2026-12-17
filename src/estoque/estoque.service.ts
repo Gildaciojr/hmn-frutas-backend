@@ -28,7 +28,7 @@ export class EstoqueService {
         //////////////////////////////////////////////////////////
 
         await tx.compra.aggregate({
-          where: { status: { not: 'CANCELADA' } },
+          where: { OR: [{ status: { not: 'CANCELADA' } }, { cancelamentoMantemEstoque: true }] },
           _sum: {
             //////////////////////////////////////////////////////
             // ESTOQUE REAL
@@ -66,9 +66,7 @@ export class EstoqueService {
 
         await tx.venda.aggregate({
           where: {
-            status: {
-              not: StatusVenda.CANCELADA,
-            },
+            OR: [{ status: { not: StatusVenda.CANCELADA } }, { cancelamentoSemRetorno: true }],
           },
 
           _sum: {

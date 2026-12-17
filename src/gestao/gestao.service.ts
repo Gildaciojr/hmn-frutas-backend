@@ -16,6 +16,9 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertExpectedVersion } from '../common/utils/operational-version';
+import { RetornoEstoque, SaldoFinanceiro, type EncerrarSaldoDto } from '../common/dto/decisao-gestao.dto';
+import { baixarSaldoTitulo, resumoFinanceiro, somaPagamentos } from '../common/utils/gestao-saldo';
+import { assertFinancialConsistency } from '../financeiro/financial-state';
 import {
   withOperationalIntention,
   type CreationIntent,
@@ -183,57 +186,139 @@ export class GestaoService {
           );
         if (compra.transacoes.length !== 1)
           throw new ConflictException('Estrutura financeira inconsistente.');
-        for (const t of compra.transacoes) {
-          if (t.substituidaPorAcordoId || t.acordoOrigemId)
-            throw new ConflictException(
-              'Compra vinculada a acordo financeiro.',
-            );
-          if (t.pagamentos.length || new Prisma.Decimal(t.valorPago ?? 0).gt(0))
-            throw new ConflictException(
-              'Compra possui pagamentos realizados; cancelamento não permitido.',
-            );
-          if (
-            !new Prisma.Decimal(t.valorRestante ?? 0).eq(t.valor) ||
-            t.statusFinanceiro !== StatusFinanceiro.PENDENTE
-          )
-            throw new ConflictException('Título financeiro inconsistente.');
-        }
-        if (
-          await tx.venda.count({
-            where: {
-              compraOrigemId: id,
-              status: { not: StatusVenda.CANCELADA },
-            },
-          })
-        )
-          throw new ConflictException(
-            'Compra possui vendas vinculadas não canceladas.',
+        const title = compra.transacoes[0];
+        const comPagamento = title.pagamentos.length > 0 || new Prisma.Decimal(title.valorPago ?? 0).gt(0);
+        const emAcordo = title.substituidaPorAcordoId !== null || title.acordoOrigemId !== null;
+        const vendasAtivas = await tx.venda.count({
+          where: { compraOrigemId: id, status: { not: StatusVenda.CANCELADA } },
+        });
+        const perdas = await tx.perdaEstoque.count({
+          where: { compraOrigemId: id, estado: 'EFETIVA' },
+        });
+        const legado = data.retornoEstoque === undefined && data.saldoFinanceiro === undefined;
+        if (legado && (comPagamento || emAcordo || vendasAtivas > 0 || perdas > 0))
+          throw new BadRequestException(
+            'Informe o destino da mercadoria e do saldo financeiro para cancelar esta compra.',
           );
-        if (
-          await tx.perdaEstoque.count({
-            where: { compraOrigemId: id, estado: 'EFETIVA' },
-          })
-        )
-          throw new ConflictException('Compra possui perdas físicas efetivas.');
-        const saldo = await stockBalance(tx);
-        assertStockTransition(saldo, saldo.sub(compra.kgBruto), 'global');
+        if (emAcordo && data.saldoFinanceiro === SaldoFinanceiro.ENCERRAR)
+          throw new ConflictException(
+            'O saldo desta compra pertence a um acordo financeiro e permanece no acordo. Escolha manter o saldo.',
+          );
+        const devolver = (data.retornoEstoque ?? RetornoEstoque.RETORNAR) === RetornoEstoque.RETORNAR;
+        if (devolver) {
+          // Só se devolve ao fornecedor o que ainda está fisicamente na origem: nada vendido a terceiros, nada perdido.
+          if (vendasAtivas > 0)
+            throw new ConflictException(
+              'Parte desta mercadoria já foi vendida. Cancele mantendo a mercadoria no estoque, ou cancele antes as vendas vinculadas.',
+            );
+          if (perdas > 0)
+            throw new ConflictException(
+              'Esta compra possui perdas físicas efetivas. Cancele mantendo a mercadoria no estoque.',
+            );
+          const saldo = await stockBalance(tx);
+          assertStockTransition(saldo, saldo.sub(compra.kgBruto), 'global');
+        }
+        if (!emAcordo) assertFinancialConsistency(title, somaPagamentos(title));
         const result = await tx.compra.update({
           where: { id },
           data: {
             status: StatusCompra.CANCELADA,
             canceladoEm: new Date(),
             motivoCancelamento: data.motivo,
+            cancelamentoMantemEstoque: !devolver,
           },
         });
-        await tx.transacao.updateMany({
-          where: { compraId: id },
-          data: {
-            statusFinanceiro: StatusFinanceiro.CANCELADO,
-            valorRestante: new Prisma.Decimal(0),
-            descricao: 'CANCELADA - ' + compra.numeroFolha,
-          },
-        });
+        if (legado) {
+          await tx.transacao.updateMany({
+            where: { compraId: id },
+            data: {
+              statusFinanceiro: StatusFinanceiro.CANCELADO,
+              valorRestante: new Prisma.Decimal(0),
+              descricao: 'CANCELADA - ' + compra.numeroFolha,
+            },
+          });
+        } else if (
+          !emAcordo &&
+          data.saldoFinanceiro === SaldoFinanceiro.ENCERRAR &&
+          new Prisma.Decimal(title.valorRestante ?? 0).gt(0)
+        ) {
+          await baixarSaldoTitulo(tx, title, data.motivo);
+        }
         return result;
+      },
+      async () => ({}),
+    );
+  }
+  /** Fotografia de gestão: separa valor original/atual, caixa realizado, saldo ativo, baixa e excedente. */
+  async resumo(tipo: 'VENDA' | 'COMPRA', id: string, actorId: string) {
+    const actor = await this.prisma.user.findUnique({ where: { id: actorId }, select: { role: true } });
+    const admin = actor?.role === Role.ADMIN;
+    return this.prisma.$transaction(async (tx) => {
+      const where = tipo === 'VENDA' ? { vendaId: id } : { compraId: id };
+      const titles = await tx.transacao.findMany({ where, include: { pagamentos: true }, orderBy: { id: 'asc' } });
+      const financeiro = resumoFinanceiro(titles);
+      const titulo = titles.find((t) => t.statusFinanceiro !== StatusFinanceiro.CANCELADO) ?? titles[0] ?? null;
+      const versao = (operation: { updatedAt: Date; revisao: number }) => ({
+        operacaoUpdatedAt: operation.updatedAt.toISOString(),
+        operacaoRevisao: operation.revisao,
+        titulos: titles.map((t) => ({ id: t.id, updatedAt: t.updatedAt.toISOString(), revisao: t.revisao })),
+      });
+      if (tipo === 'VENDA') {
+        const venda = await tx.venda.findUniqueOrThrow({ where: { id }, include: { cliente: { select: { id: true, nome: true } } } });
+        const cancelada = venda.status === 'CANCELADA';
+        return {
+          tipo, id, numero: venda.numeroPedido, parte: venda.cliente,
+          comercial: { status: venda.status, cancelada, cancelamentoSemRetorno: venda.cancelamentoSemRetorno, motivoCancelamento: venda.motivoCancelamento },
+          financeiro: { ...financeiro, statusFinanceiro: titulo?.statusFinanceiro ?? null, tituloId: titulo?.id ?? null, valorTitulo: titulo?.valor ?? null },
+          fisico: { pesoBruto: venda.pesoBruto, compraOrigemId: venda.compraOrigemId, podeRetornar: !cancelada && venda.compraOrigemId !== null },
+          permissoes: { admin, cancelar: !cancelada && (admin || financeiro.recebido.isZero()), corrigir: !cancelada && (admin || financeiro.recebido.isZero()), encerrarSaldo: admin && financeiro.saldoAtivo.gt(0) && !financeiro.agrupadoEmAcordo },
+          versaoEsperada: versao(venda),
+        };
+      }
+      const compra = await tx.compra.findUniqueOrThrow({ where: { id }, include: { fornecedor: { select: { id: true, nome: true, sobrenome: true } } } });
+      const cancelada = compra.status === 'CANCELADA';
+      const vendasAtivas = await tx.venda.count({ where: { compraOrigemId: id, status: { not: StatusVenda.CANCELADA } } });
+      const perdas = await tx.perdaEstoque.count({ where: { compraOrigemId: id, estado: 'EFETIVA' } });
+      return {
+        tipo, id, numero: compra.numeroFolha, parte: compra.fornecedor,
+        comercial: { status: compra.status, cancelada, cancelamentoMantemEstoque: compra.cancelamentoMantemEstoque, motivoCancelamento: compra.motivoCancelamento },
+        financeiro: { ...financeiro, statusFinanceiro: titulo?.statusFinanceiro ?? null, tituloId: titulo?.id ?? null, valorTitulo: titulo?.valor ?? null },
+        fisico: { pesoBruto: compra.kgBruto, vendasAtivas, perdasEfetivas: perdas, podeDevolver: !cancelada && vendasAtivas === 0 && perdas === 0 },
+        permissoes: { admin, cancelar: admin && !cancelada, corrigir: admin && !cancelada, encerrarSaldo: admin && financeiro.saldoAtivo.gt(0) && !financeiro.agrupadoEmAcordo },
+        versaoEsperada: versao(compra),
+      };
+    });
+  }
+
+  /** Baixa o saldo pendente sem criar pagamento e sem alterar caixa; a operação comercial não muda. */
+  async encerrarSaldo(
+    tipo: 'VENDA' | 'COMPRA',
+    id: string,
+    data: EncerrarSaldoDto,
+    actorId: string,
+    intent: CreationIntent,
+  ) {
+    await this.admin(actorId);
+    if (!data.confirmacao) throw new BadRequestException('Confirmação explícita obrigatória.');
+    const where = tipo === 'VENDA' ? { vendaId: id } : { compraId: id };
+    const first = await this.prisma.transacao.findFirst({ where, orderBy: { id: 'asc' } });
+    if (!first) throw new NotFoundException('Título financeiro não encontrado.');
+    return withOperationalIntention(
+      this.prisma,
+      actorId,
+      tipo === 'VENDA' ? TipoIntencaoOperacional.VENDA_BAIXAR_SALDO : TipoIntencaoOperacional.COMPRA_BAIXAR_SALDO,
+      { id, motivo: data.motivo, versaoEsperada: data.versaoEsperada },
+      { ...intent, contexto: 'Transacao:' + first.id },
+      async (tx) => {
+        await assertExpectedVersion(tx, tipo, id, data.versaoEsperada);
+        const titles = await tx.transacao.findMany({ where, include: { pagamentos: true } });
+        const open = titles.filter((t) => t.statusFinanceiro !== StatusFinanceiro.CANCELADO && new Prisma.Decimal(t.valorRestante ?? 0).gt(0));
+        if (open.length !== 1 || open[0].id !== first.id)
+          throw new ConflictException('Não há um único saldo pendente para encerrar.');
+        const title = open[0];
+        assertFinancialConsistency(title, somaPagamentos(title));
+        await baixarSaldoTitulo(tx, title, data.motivo);
+        return tx.transacao.findUniqueOrThrow({ where: { id: title.id } });
       },
       async () => ({}),
     );

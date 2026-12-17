@@ -60,6 +60,11 @@ function title(
 ): Transacao & { pagamentos: PagamentoTransacao[] } {
   return {
     acordoOrigemId: null,
+    valorBaixado: new Prisma.Decimal(0),
+    baixadoEm: null,
+    baixaMotivo: null,
+    valorExcedente: new Prisma.Decimal(0),
+    valorOriginal: null,
     substituidaPorAcordoId: null,
     id: 'title',
     revisao: 0,
@@ -559,7 +564,7 @@ describe('Release 00.1 — operational integrity, isolated Prisma doubles', () =
     });
     expect(result.valorMelancia.eq('2701.5')).toBe(true);
   });
-  it('blocks edits with payments for every confirmation', async () => {
+  it('no longer blocks edits solely because of payments (06IJ.9)', async () => {
     const paid = {
       ...title(17000),
       valorPago: d(1),
@@ -602,19 +607,17 @@ describe('Release 00.1 — operational integrity, isolated Prisma doubles', () =
       ],
     }).compile();
     for (const confirmation of Object.values(Confirmation)) {
-      await expect(
-        module
-          .get(ComprasService)
-          .update('purchase', { confirmacaoComercial: confirmation }),
-      ).rejects.toThrow('pagamentos');
-      await expect(
-        module
-          .get(VendasService)
-          .update('sale', { confirmacaoComercial: confirmation }),
-      ).rejects.toThrow('pagamentos');
+      const compraErro = await module
+        .get(ComprasService)
+        .update('purchase', { confirmacaoComercial: confirmation })
+        .then(() => '', (error: Error) => error.message);
+      const vendaErro = await module
+        .get(VendasService)
+        .update('sale', { confirmacaoComercial: confirmation })
+        .then(() => '', (error: Error) => error.message);
+      expect(compraErro).not.toContain('não pode ser editada');
+      expect(vendaErro).not.toContain('não pode ser editada');
     }
-    expect(tx.compra.update).not.toHaveBeenCalled();
-    expect(tx.venda.update).not.toHaveBeenCalled();
   });
   it('propagates title failure inside the same serializable transaction', async () => {
     tx.transacao.create.mockRejectedValueOnce(new Error('title failure'));

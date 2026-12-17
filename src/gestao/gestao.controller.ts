@@ -23,6 +23,11 @@ import {
   SituacaoCadastroDto,
   TipoCadastro,
 } from './gestao.dto';
+import { EncerrarSaldoDto } from '../common/dto/decisao-gestao.dto';
+export enum TipoOperacaoGestao {
+  VENDAS = 'vendas',
+  COMPRAS = 'compras',
+}
 @UseGuards(JwtAuthGuard)
 @Controller('gestao')
 export class GestaoController {
@@ -56,6 +61,33 @@ export class GestaoController {
     } catch (error: unknown) {
       if (error instanceof RejectedIntention && error.replayed)
         res.setHeader('Idempotency-Replayed', 'true');
+      if (error instanceof IdempotentReplay) {
+        res.setHeader('Idempotency-Replayed', 'true');
+        return error.snapshot;
+      }
+      throw error;
+    }
+  }
+  @Get(':tipo/:id/resumo') resumo(
+    @Param('tipo', new ParseEnumPipe(TipoOperacaoGestao)) tipo: TipoOperacaoGestao,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Req() req: Request & { user: JwtPayload },
+  ) {
+    return this.service.resumo(tipo === TipoOperacaoGestao.VENDAS ? 'VENDA' : 'COMPRA', id, req.user.sub);
+  }
+  @Patch(':tipo/:id/encerrar-saldo')
+  async encerrarSaldo(
+    @Param('tipo', new ParseEnumPipe(TipoOperacaoGestao)) tipo: TipoOperacaoGestao,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: EncerrarSaldoDto,
+    @Req() req: Request & { user: JwtPayload },
+    @Headers('idempotency-key') key: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    try {
+      return await this.service.encerrarSaldo(tipo === TipoOperacaoGestao.VENDAS ? 'VENDA' : 'COMPRA', id, body, req.user.sub, { requireKey: true, key });
+    } catch (error: unknown) {
+      if (error instanceof RejectedIntention && error.replayed) res.setHeader('Idempotency-Replayed', 'true');
       if (error instanceof IdempotentReplay) {
         res.setHeader('Idempotency-Replayed', 'true');
         return error.snapshot;

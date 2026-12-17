@@ -6,6 +6,8 @@ import type { VersaoEsperadaDto } from '../common/dto/versao-esperada.dto';
 import { createWithIntention, type CreationIntent } from '../common/utils/operational-intention';
 import { ModalidadeVenda, TipoIntencaoOperacional } from '@prisma/client';
 import { totalDaVenda } from './venda-modalidade';
+import { RetornoEstoque, SaldoFinanceiro } from '../common/dto/decisao-gestao.dto';
+import { assertAdminActor, baixarSaldoTitulo, somaPagamentos } from '../common/utils/gestao-saldo';
 import { assertExpectedVersion, type HttpMutationContext } from '../common/utils/operational-version';
 import { assertSaleStock, assertStockTransition, assertUnchangedOrigin, originBalance, stockTransaction } from '../common/utils/stock-transaction';
 import {
@@ -1096,13 +1098,11 @@ export class VendasService {
           new Prisma.Decimal(0),
         ),
       );
-      if (
-        Number(transacao.valorPago ?? 0) > 0 ||
-        transacao.pagamentos.length > 0
-      ) {
-        throw new BadRequestException(
-          'Esta venda possui pagamentos registrados e não pode ser editada',
-        );
+      const pagosTitulo = somaPagamentos(transacao);
+      const comPagamento = pagosTitulo.gt(0);
+      if (comPagamento) {
+        await assertAdminActor(tx, 'Corrigir uma venda com recebimento exige perfil administrativo.');
+        requireAuditReason();
       }
 
       if (data.clienteId === null) {
@@ -1229,6 +1229,12 @@ export class VendasService {
       const icmsVenda = new Prisma.Decimal(aplicaIcms ? data.icmsOutros ?? venda.icmsOutros ?? 0 : 0);
       const valorTotal = preserveCommercial ? venda.valorTotal : totalDaVenda(modalidadeVenda, valorMelancia, freteTotal, icmsVenda);
       assertDerivedValue(data.valorTotal, valorTotal, 'Valor total', true);
+      const valorMuda = !preserveCommercial && !valorTotal.eq(transacao.valor);
+      if (valorMuda && new Prisma.Decimal(transacao.valorBaixado ?? 0).gt(0))
+        throw new ConflictException('O saldo desta venda já foi encerrado. Alterar o valor exige reabertura formal, que ainda não está habilitada.');
+      if (valorMuda && comPagamento && data.confirmarComPagamentos !== true)
+        throw new ConflictException({ code: 'CONFIRMACAO_PAGAMENTOS', message: 'Esta venda já recebeu pagamentos. Confirme a correção para recalcular o saldo sem alterar o caixa.' });
+      const projecao = financialProjection(valorTotal, pagosTitulo, new Prisma.Decimal(transacao.valorBaixado ?? 0));
 
       assertPrice(precoMelancia);
       assertMoney(valorMelancia, 'Valor da melancia', true);
@@ -1384,7 +1390,7 @@ export class VendasService {
 
             valorTotal,
 
-            statusPagamento: preserveCommercial ? venda.statusPagamento : StatusPagamento.PENDENTE,
+            statusPagamento: preserveCommercial ? venda.statusPagamento : paymentStatus(projecao.statusFinanceiro, pagosTitulo),
 
             observacoes: data.observacoes ?? venda.observacoes,
           },
@@ -1406,7 +1412,16 @@ export class VendasService {
         },
 
         data: {
-          ...(!preserveCommercial ? { valor: valorTotal, valorRestante: valorTotal } : {}),
+          ...(!preserveCommercial
+            ? {
+                valor: valorTotal,
+                valorOriginal: transacao.valorOriginal ?? transacao.valor,
+                valorPago: projecao.valorPago,
+                valorRestante: projecao.valorRestante,
+                valorExcedente: projecao.valorExcedente,
+                statusFinanceiro: projecao.statusFinanceiro,
+              }
+            : {}),
 
           clienteId,
 
@@ -1514,9 +1529,16 @@ export class VendasService {
   // CANCELAR
   ////////////////////////////////////////////////////////////
 
-  async cancelarVenda(id: string, motivo?: string, version?: VersaoEsperadaDto, http?: HttpMutationContext, intent?: CreationIntent): Promise<Venda> {
+  async cancelarVenda(
+    id: string,
+    motivo?: string,
+    version?: VersaoEsperadaDto,
+    http?: HttpMutationContext,
+    intent?: CreationIntent,
+    decisao: { retorno?: RetornoEstoque; saldo?: SaldoFinanceiro } = {},
+  ): Promise<Venda> {
     if (intent && !motivo?.trim()) throw new BadRequestException('Informe o motivo do cancelamento.');
-    return withOperationalIntention(this.prisma, auditContext.getStore()?.atorId ?? '', TipoIntencaoOperacional.VENDA_CANCELAR, {id,motivo,version}, intent ? {...intent,contexto:'Venda:'+id} : undefined, async (tx) => {
+    return withOperationalIntention(this.prisma, auditContext.getStore()?.atorId ?? '', TipoIntencaoOperacional.VENDA_CANCELAR, {id,motivo,version,retorno:decisao.retorno,saldo:decisao.saldo}, intent ? {...intent,contexto:'Venda:'+id} : undefined, async (tx) => {
       if (http?.requireVersion) await assertExpectedVersion(tx, 'VENDA', id, version);
       const venda = await tx.venda.findUnique({
         where: {
@@ -1536,22 +1558,22 @@ export class VendasService {
         where: { vendaId: id },
         include: { pagamentos: true },
       });
-      if (
-        titles.some(
-          (title) =>
-            title.pagamentos.length > 0 ||
-            new Prisma.Decimal(title.valorPago ?? 0).gt(0),
-        )
-      ) {
-        throw new ConflictException(
-          'Venda possui recebimento e exige processo de estorno/reembolso',
-        );
-      }
+      const comPagamento = titles.some((title) => title.pagamentos.length > 0 || new Prisma.Decimal(title.valorPago ?? 0).gt(0));
+      const emAcordo = titles.some((title) => title.substituidaPorAcordoId !== null || title.acordoOrigemId !== null);
+      // Compatibilidade: chamadas antigas sem decisão só continuam válidas quando não há caixa a preservar.
+      const legado = decisao.retorno === undefined && decisao.saldo === undefined;
+      if (comPagamento) await assertAdminActor(tx, 'Cancelar uma venda com recebimento exige perfil administrativo.');
+      if (legado && comPagamento)
+        throw new BadRequestException('Informe o destino da mercadoria e do saldo financeiro para cancelar uma venda com recebimento.');
+      const retorno = decisao.retorno ?? RetornoEstoque.RETORNAR;
+      const saldo = emAcordo ? SaldoFinanceiro.MANTER : decisao.saldo ?? SaldoFinanceiro.ENCERRAR;
+      if (emAcordo && decisao.saldo === SaldoFinanceiro.ENCERRAR)
+        throw new ConflictException('O saldo desta venda pertence a um acordo financeiro e permanece no acordo. Escolha manter o saldo.');
       for (const title of titles) {
-        if (title.statusFinanceiro !== StatusFinanceiro.CANCELADO)
-          assertFinancialConsistency(title, new Prisma.Decimal(0));
+        if (title.statusFinanceiro !== StatusFinanceiro.CANCELADO && !title.substituidaPorAcordoId)
+          assertFinancialConsistency(title, somaPagamentos(title));
       }
-      if (venda.compraOrigemId) {
+      if (retorno === RetornoEstoque.RETORNAR && venda.compraOrigemId) {
         const origin = await tx.compra.findUniqueOrThrow({ where: { id: venda.compraOrigemId } });
         const before = await originBalance(tx, origin);
         assertStockTransition(before, before.add(venda.pesoBruto), 'da origem');
@@ -1567,21 +1589,31 @@ export class VendasService {
           canceladoEm: new Date(),
 
           motivoCancelamento: motivo?.trim() || 'Cancelamento manual',
+
+          cancelamentoSemRetorno: retorno === RetornoEstoque.NAO_RETORNAR,
         },
       });
 
-      await tx.transacao.updateMany({
-        where: {
-          vendaId: venda.id,
-        },
+      if (legado) {
+        // Sem recebimento: mantém o desfecho original (título cancelado, nada a cobrar).
+        await tx.transacao.updateMany({
+          where: {
+            vendaId: venda.id,
+          },
 
-        data: {
-          descricao: `CANCELADA - ${venda.numeroPedido}`,
-          statusFinanceiro: StatusFinanceiro.CANCELADO,
-          valorPago: new Prisma.Decimal(0),
-          valorRestante: new Prisma.Decimal(0),
-        },
-      });
+          data: {
+            descricao: `CANCELADA - ${venda.numeroPedido}`,
+            statusFinanceiro: StatusFinanceiro.CANCELADO,
+            valorPago: new Prisma.Decimal(0),
+            valorRestante: new Prisma.Decimal(0),
+          },
+        });
+      } else {
+        for (const title of titles) {
+          if (saldo === SaldoFinanceiro.ENCERRAR && title.statusFinanceiro !== StatusFinanceiro.CANCELADO && new Prisma.Decimal(title.valorRestante ?? 0).gt(0))
+            await baixarSaldoTitulo(tx, title, motivo?.trim() ?? 'Cancelamento');
+        }
+      }
 
       return http?.requireVersion ? tx.venda.findUniqueOrThrow({ where: { id } }) : vendaCancelada;
     }, async () => ({}));

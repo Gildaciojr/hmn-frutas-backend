@@ -306,8 +306,8 @@ export class FornecedoresService {
 
     const compras = await this.prisma.compra.findMany({
       where: {
+        // Compras canceladas permanecem no histórico, identificadas; os totais comerciais as excluem.
         fornecedorId,
-        status: { not: 'CANCELADA' },
       },
 
       orderBy: {
@@ -490,7 +490,13 @@ export class FornecedoresService {
         titles.length &&
         titles.every((item) => item.statusFinanceiro === 'CANCELADO')
           ? 'CANCELADO'
-          : financialProjection(nominal, activePaid).statusFinanceiro;
+          : financialProjection(
+              nominal,
+              activePaid,
+              titles
+                .filter((item) => item.statusFinanceiro !== 'CANCELADO')
+                .reduce((sum, item) => sum.add(item.valorBaixado ?? 0), new Prisma.Decimal(0)),
+            ).statusFinanceiro;
 
       //////////////////////////////////////////////////////////
       // PAGAMENTOS
@@ -754,7 +760,7 @@ export class FornecedoresService {
         fornecedorId,
 
         statusFinanceiro: {
-          notIn: ['PAGO', 'CANCELADO'],
+          notIn: ['PAGO', 'CANCELADO', 'BAIXADO'],
         },
         substituidaPorAcordoId: null,
       },

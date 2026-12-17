@@ -360,6 +360,9 @@ model Compra {
 
   motivoCancelamento String?
 
+  // 06IJ.9: cancelamento comercial que mantém a mercadoria na empresa (a entrada física permanece no estoque).
+  cancelamentoMantemEstoque Boolean @default(false)
+
   //////////////////////////////////////////////////
   // OBSERVAÇÕES
   //////////////////////////////////////////////////
@@ -598,6 +601,9 @@ model Venda {
 
   motivoCancelamento String?
 
+  // 06IJ.9: cancelamento comercial sem retorno de mercadoria (a saída física permanece no estoque).
+  cancelamentoSemRetorno Boolean @default(false)
+
   //////////////////////////////////////////////////
   // PDF
   //////////////////////////////////////////////////
@@ -677,6 +683,7 @@ enum StatusFinanceiro {
   PAGO
   ATRASADO
   CANCELADO
+  BAIXADO
 }
 
 enum TipoAlertaFornecedor {
@@ -757,6 +764,13 @@ model Transacao {
   valorPago Decimal? @db.Decimal(12, 2)
 
   valorRestante Decimal? @db.Decimal(12, 2)
+
+  // 06IJ.9: saldo baixado sem movimentação de caixa, excedente do caixa realizado e valor comercial original.
+  valorBaixado Decimal @default(0) @db.Decimal(12, 2)
+  baixadoEm DateTime?
+  baixaMotivo String?
+  valorExcedente Decimal @default(0) @db.Decimal(12, 2)
+  valorOriginal Decimal? @db.Decimal(12, 2)
 
   //////////////////////////////////////////////////
   // DATAS
@@ -1238,6 +1252,8 @@ enum TipoIntencaoOperacional {
   ACORDO_CRIAR
   ACORDO_PAGAR
   ACORDO_REVERTER
+  COMPRA_BAIXAR_SALDO
+  VENDA_BAIXAR_SALDO
 }
 
 model IntencaoOperacional {

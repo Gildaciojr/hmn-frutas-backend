@@ -14,7 +14,7 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
-import { VersionedOperationDto } from '../common/dto/versao-esperada.dto';
+import { DecisaoCancelamentoDto } from '../common/dto/decisao-gestao.dto';
 export enum TipoCadastro {
   CLIENTE = 'CLIENTE',
   FORNECEDOR = 'FORNECEDOR',
@@ -33,7 +33,7 @@ export class SituacaoCadastroDto {
   @Equals(true) confirmacao!: boolean;
   @IsDateString() updatedAtEsperado!: string;
 }
-export class CancelarCompraDto extends VersionedOperationDto {
+export class CancelarCompraDto extends DecisaoCancelamentoDto {
   @Transform(trim) @IsString() @MinLength(1) @MaxLength(2000) motivo!: string;
   @Equals(true) confirmacao!: boolean;
 }

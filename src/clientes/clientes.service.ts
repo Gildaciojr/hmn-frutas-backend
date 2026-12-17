@@ -374,8 +374,8 @@ export class ClientesService {
 
       this.prisma.venda.findMany({
         where: {
+          // Vendas canceladas continuam no histórico, identificadas; os totais comerciais as excluem.
           clienteId,
-          status: { not: 'CANCELADA' },
         },
 
         orderBy: {
@@ -457,7 +457,8 @@ export class ClientesService {
     const totalCompras = compras
       .reduce((sum, item) => sum.add(item.valorTotal), new Prisma.Decimal(0))
       .toNumber();
-    const totalVendas = vendas
+    const vendasAtivas = vendas.filter((item) => item.status !== 'CANCELADA');
+    const totalVendas = vendasAtivas
       .reduce((sum, item) => sum.add(item.valorTotal), new Prisma.Decimal(0))
       .toNumber();
     const totalPago = financial.realizado;
@@ -467,8 +468,8 @@ export class ClientesService {
       totalRecebido: financial.realizado,
       totalAReceber: financial.aberto,
       totalVencido: financial.vencido,
-      quantidadeOperacoes: vendas.length,
-      ultimaVenda: vendas[0]?.dataVenda ?? null,
+      quantidadeOperacoes: vendasAtivas.length,
+      ultimaVenda: vendasAtivas[0]?.dataVenda ?? null,
       ultimoPagamento: financial.ultimoPagamento,
     };
 
@@ -484,7 +485,7 @@ export class ClientesService {
     // KG VENDIDO
     //////////////////////////////////////////////////////////
 
-    const totalKgVendido = vendas.reduce((acc, venda) => {
+    const totalKgVendido = vendasAtivas.reduce((acc, venda) => {
       return acc + Number(venda.pesoLiquido ?? 0);
     }, 0);
 
@@ -500,7 +501,7 @@ export class ClientesService {
     // FRUTAS VENDIDAS
     //////////////////////////////////////////////////////////
 
-    const totalFrutasVendidas = vendas.reduce((acc, venda) => {
+    const totalFrutasVendidas = vendasAtivas.reduce((acc, venda) => {
       return acc + Number(venda.quantidadeFrutas ?? 0);
     }, 0);
 

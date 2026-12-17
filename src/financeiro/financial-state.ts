@@ -26,15 +26,22 @@ export const financialDueOrder: Prisma.TransacaoOrderByWithRelationInput[] = [
 export function financialProjection(
   valor: Prisma.Decimal,
   pago: Prisma.Decimal,
+  baixado: Prisma.Decimal = new Prisma.Decimal(0),
 ) {
+  const restante = Prisma.Decimal.max(valor.minus(pago).minus(baixado), 0);
   return {
     valorPago: pago,
-    valorRestante: Prisma.Decimal.max(valor.minus(pago), 0),
-    statusFinanceiro: pago.isZero()
-      ? StatusFinanceiro.PENDENTE
-      : pago.lt(valor)
-        ? StatusFinanceiro.PARCIAL
-        : StatusFinanceiro.PAGO,
+    valorBaixado: baixado,
+    // O excedente é caixa já realizado acima do valor comercial corrente. Nunca vira saldo negativo.
+    valorExcedente: Prisma.Decimal.max(pago.minus(valor), 0),
+    valorRestante: restante,
+    statusFinanceiro: baixado.gt(0) && restante.isZero()
+      ? StatusFinanceiro.BAIXADO
+      : pago.isZero()
+        ? StatusFinanceiro.PENDENTE
+        : pago.lt(valor)
+          ? StatusFinanceiro.PARCIAL
+          : StatusFinanceiro.PAGO,
   };
 }
 
@@ -43,12 +50,13 @@ export function assertFinancialConsistency(
   pago: Prisma.Decimal,
 ) {
   if (transacao.substituidaPorAcordoId) throw new ConflictException('Título vinculado a acordo consolidado. Utilize o acordo.');
-  const expected = financialProjection(transacao.valor, pago);
+  const baixado = new Prisma.Decimal(transacao.valorBaixado ?? 0);
+  const expected = financialProjection(transacao.valor, pago, baixado);
   if (
     pago.lt(0) ||
-    pago.gt(transacao.valor) ||
     !pago.eq(transacao.valorPago ?? 0) ||
     !expected.valorRestante.eq(transacao.valorRestante ?? 0) ||
+    !expected.valorExcedente.eq(transacao.valorExcedente ?? 0) ||
     expected.statusFinanceiro !== transacao.statusFinanceiro
   ) {
     throw new ConflictException(
@@ -58,7 +66,9 @@ export function assertFinancialConsistency(
   return expected;
 }
 
-export function paymentStatus(status: StatusFinanceiro): StatusPagamento {
+export function paymentStatus(status: StatusFinanceiro, pago: Prisma.Decimal = new Prisma.Decimal(0)): StatusPagamento {
+  // Saldo baixado não é pagamento: o progresso de caixa continua refletindo apenas o que foi recebido/pago.
+  if (status === StatusFinanceiro.BAIXADO) return pago.gt(0) ? StatusPagamento.PARCIAL : StatusPagamento.PENDENTE;
   return status === StatusFinanceiro.PAGO
     ? StatusPagamento.PAGO
     : status === StatusFinanceiro.PARCIAL

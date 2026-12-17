@@ -187,6 +187,6 @@ export class VendasController {
     return this.cancelarComIntencao(id, body, key, res);
   }
   private async cancelarComIntencao(id:string,body:CancelarVendaDto,key:string|undefined,res:Response){
-    try{return await this.vendasService.cancelarVenda(id,body.motivo,body.versaoEsperada,{requireVersion:true},{requireKey:true,key});}catch(error:unknown){if(error instanceof RejectedIntention&&error.replayed)res.setHeader('Idempotency-Replayed','true');if(error instanceof IdempotentReplay){res.setHeader('Idempotency-Replayed','true');return error.snapshot;}throw error;}
+    try{return await this.vendasService.cancelarVenda(id,body.motivo,body.versaoEsperada,{requireVersion:true},{requireKey:true,key},{retorno:body.retornoEstoque,saldo:body.saldoFinanceiro});}catch(error:unknown){if(error instanceof RejectedIntention&&error.replayed)res.setHeader('Idempotency-Replayed','true');if(error instanceof IdempotentReplay){res.setHeader('Idempotency-Replayed','true');return error.snapshot;}throw error;}
   }
 }

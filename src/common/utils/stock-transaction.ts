@@ -15,7 +15,7 @@ function originConsumptionSql(ids?: Prisma.Sql): Prisma.Sql {
   const filter = ids ? Prisma.sql`AND "compraOrigemId" IN (${ids})` : Prisma.empty;
   return Prisma.sql`
     SELECT "compraOrigemId" AS id,"pesoBruto"::text::numeric AS weight,'VENDA'::text AS kind FROM "Venda"
-    WHERE "compraOrigemId" IS NOT NULL AND status<>${StatusVenda.CANCELADA}::"StatusVenda" ${filter}
+    WHERE "compraOrigemId" IS NOT NULL AND (status<>${StatusVenda.CANCELADA}::"StatusVenda" OR "cancelamentoSemRetorno") ${filter}
     UNION ALL
     SELECT "compraOrigemId" AS id,"pesoBruto"::text::numeric AS weight,'PERDA'::text AS kind FROM "PerdaEstoque"
     WHERE "compraOrigemId" IS NOT NULL AND estado='EFETIVA'::"EstadoPerda" ${filter}
@@ -23,7 +23,7 @@ function originConsumptionSql(ids?: Prisma.Sql): Prisma.Sql {
 }
 
 export function originNominalRowsSql(): Prisma.Sql {
-  return Prisma.sql`SELECT c.id,(CASE WHEN c.status='CANCELADA' THEN 0 ELSE c."kgBruto"::text::numeric END)-COALESCE(u.weight,0) AS nominal
+  return Prisma.sql`SELECT c.id,(CASE WHEN c.status='CANCELADA' AND NOT c."cancelamentoMantemEstoque" THEN 0 ELSE c."kgBruto"::text::numeric END)-COALESCE(u.weight,0) AS nominal
     FROM "Compra" c LEFT JOIN (
       SELECT id,SUM(weight) AS weight FROM (${originConsumptionSql()}) movements GROUP BY id
     ) u ON u.id=c.id`;
@@ -73,9 +73,9 @@ export async function stockBalance(tx: Prisma.TransactionClient): Promise<Prisma
   // before aggregation. No kg scale or tolerance that permits extra consumption.
   const [balance] = await tx.$queryRaw<{ balance: Prisma.Decimal }[]>(Prisma.sql`
     SELECT
-      (SELECT COALESCE(SUM("kgBruto"::text::numeric), 0) FROM "Compra" WHERE status<>'CANCELADA') -
+      (SELECT COALESCE(SUM("kgBruto"::text::numeric), 0) FROM "Compra" WHERE status<>'CANCELADA' OR "cancelamentoMantemEstoque") -
       (SELECT COALESCE(SUM("pesoBruto"::text::numeric), 0) FROM "Venda"
-       WHERE status <> ${StatusVenda.CANCELADA}::"StatusVenda") -
+       WHERE status <> ${StatusVenda.CANCELADA}::"StatusVenda" OR "cancelamentoSemRetorno") -
       (SELECT COALESCE(SUM("pesoBruto"::text::numeric), 0) FROM "PerdaEstoque"
        WHERE estado='EFETIVA'::"EstadoPerda") AS balance
   `);
