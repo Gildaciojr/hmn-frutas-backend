@@ -1254,6 +1254,8 @@ export class VendasService {
         throw new ConflictException('O saldo desta venda já foi encerrado. Alterar o valor exige reabertura formal, que ainda não está habilitada.');
       if (valorMuda && comPagamento && data.confirmarComPagamentos !== true)
         throw new ConflictException({ code: 'CONFIRMACAO_PAGAMENTOS', message: 'Esta venda já recebeu pagamentos. Confirme a correção para recalcular o saldo sem alterar o caixa.' });
+      if (comPagamento && clienteId !== venda.clienteId && data.confirmarTitularidade !== true)
+        throw new ConflictException({ code: 'CONFIRMACAO_TITULARIDADE', message: 'Esta venda já recebeu pagamentos. Trocar o cliente move o título e o saldo para o novo cliente; os pagamentos permanecem registrados com o pagador original. Confirme a troca de titularidade.' });
       const projecao = financialProjection(valorTotal, pagosTitulo, new Prisma.Decimal(transacao.valorBaixado ?? 0));
 
       assertPrice(precoMelancia);

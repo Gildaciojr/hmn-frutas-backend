@@ -680,6 +680,8 @@ export class ComprasService {
         throw new ConflictException('O saldo desta compra já foi encerrado. Alterar o valor exige reabertura formal, que ainda não está habilitada.');
       if (valorMuda && comPagamento && data.confirmarComPagamentos !== true)
         throw new ConflictException({ code: 'CONFIRMACAO_PAGAMENTOS', message: 'Esta compra já recebeu pagamentos. Confirme a correção para recalcular o saldo sem alterar o caixa.' });
+      if (comPagamento && fornecedorId !== compra.fornecedorId && data.confirmarTitularidade !== true)
+        throw new ConflictException({ code: 'CONFIRMACAO_TITULARIDADE', message: 'Esta compra já recebeu pagamentos. Trocar o fornecedor move o título e o saldo para o novo fornecedor; os pagamentos permanecem registrados com o fornecedor original. Confirme a troca de titularidade.' });
       const projecao = financialProjection(valorTotal, pagosTitulo, new Prisma.Decimal(transacao.valorBaixado ?? 0));
 
       const numeroFolha =
