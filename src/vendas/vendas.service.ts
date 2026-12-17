@@ -64,9 +64,29 @@ export class VendasService {
     ) {
       throw new BadRequestException('Página e tamanho de página inválidos');
     }
-    const where: Prisma.VendaWhereInput = {
-      status: filters.status ?? { not: StatusVenda.CANCELADA },
-    };
+    const where: Prisma.VendaWhereInput = {};
+    if (filters.status) where.status = filters.status;
+    else if (filters.incluirSaldoEmAberto) {
+      // Cancelamento comercial não apaga o financeiro: o saldo mantido continua cobrável.
+      where.AND = [
+        {
+          OR: [
+            { status: { not: StatusVenda.CANCELADA } },
+            {
+              status: StatusVenda.CANCELADA,
+              transacoes: {
+                some: {
+                  statusFinanceiro: {
+                    in: [StatusFinanceiro.PENDENTE, StatusFinanceiro.PARCIAL],
+                  },
+                  valorRestante: { gt: 0 },
+                },
+              },
+            },
+          ],
+        },
+      ];
+    } else where.status = { not: StatusVenda.CANCELADA };
     if (filters.clienteId) where.clienteId = filters.clienteId;
     else if (filters.cliente?.trim()) {
       const nome = {

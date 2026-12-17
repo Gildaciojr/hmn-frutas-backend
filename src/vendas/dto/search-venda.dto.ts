@@ -1,5 +1,6 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsDateString,
   IsEnum,
   IsInt,
@@ -35,6 +36,12 @@ export class SearchVendaDto {
   @IsOptional()
   @IsEnum(StatusVenda)
   status?: StatusVenda;
+
+  /** Financeiro: mantém na lista as vendas canceladas que ainda têm saldo a receber (cancelamento com "manter saldo"). */
+  @IsOptional()
+  @Transform(({ value }) => value === true || value === 'true' || value === '1')
+  @IsBoolean()
+  incluirSaldoEmAberto?: boolean;
 
   @IsOptional()
   @IsEnum(StatusPagamento)
