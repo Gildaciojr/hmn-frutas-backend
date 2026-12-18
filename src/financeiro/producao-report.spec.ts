@@ -7,6 +7,7 @@ import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
 import { FinanceiroService } from './financeiro.service';
 import { FinanceiroController } from './financeiro.controller';
+import { LancamentoManualService } from './lancamento-manual.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { AlertasService } from '../alertas/alertas.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -97,6 +98,7 @@ describe('production report JSON/PDF single source', () => {
       controllers: [FinanceiroController],
       providers: [
         FinanceiroService,
+        { provide: LancamentoManualService, useValue: {} },
         { provide: PrismaService, useValue: prisma },
         { provide: AlertasService, useValue: {} },
       ],

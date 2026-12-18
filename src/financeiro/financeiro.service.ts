@@ -1651,33 +1651,39 @@ export class FinanceiroService {
   // TRANSAÇÃO MANUAL
   ////////////////////////////////////////////////////////////
 
-  async createTransacaoManual(data: {
-    tipo: TipoTransacao;
+  async createTransacaoManual(
+    data: {
+      tipo: TipoTransacao;
 
-    valor: number;
+      valor: number;
 
-    descricao?: string;
+      descricao?: string;
 
-    clienteId?: string;
+      clienteId?: string;
 
-    fornecedorId?: string;
+      fornecedorId?: string;
 
-    formaPagamento?: FormaPagamento;
+      formaPagamento?: FormaPagamento;
 
-    statusFinanceiro?: StatusFinanceiro;
+      statusFinanceiro?: StatusFinanceiro;
 
-    valorPago?: number;
+      valorPago?: number;
 
-    valorRestante?: number;
+      valorRestante?: number;
 
-    vencimento?: string;
+      vencimento?: string;
 
-    pagoEm?: string;
+      pagoEm?: string;
 
-    referencia?: string;
+      referencia?: string;
 
-    observacoes?: string;
-  }) {
+      observacoes?: string;
+    },
+    db: Pick<
+      Prisma.TransactionClient,
+      'cliente' | 'fornecedor' | 'transacao'
+    > = this.prisma,
+  ) {
     ////////////////////////////////////////////////////////////
     // VALIDAÇÃO
     ////////////////////////////////////////////////////////////
@@ -1691,7 +1697,7 @@ export class FinanceiroService {
     ////////////////////////////////////////////////////////////
 
     if (data.clienteId) {
-      const cliente = await this.prisma.cliente.findUnique({
+      const cliente = await db.cliente.findUnique({
         where: {
           id: data.clienteId,
         },
@@ -1707,7 +1713,7 @@ export class FinanceiroService {
     ////////////////////////////////////////////////////////////
 
     if (data.fornecedorId) {
-      const fornecedor = await this.prisma.fornecedor.findUnique({
+      const fornecedor = await db.fornecedor.findUnique({
         where: {
           id: data.fornecedorId,
         },
@@ -1742,7 +1748,7 @@ export class FinanceiroService {
     const valorRestante = valorDecimal;
     const statusFinanceiro = StatusFinanceiro.PENDENTE;
 
-    return this.prisma.transacao.create({
+    return db.transacao.create({
       data: {
         ////////////////////////////////////////////////////////
         // FINANCEIRO

@@ -14,6 +14,7 @@ import { AlertasModule } from '../alertas/alertas.module';
 import { FinanceiroController } from './financeiro.controller';
 
 import { FinanceiroService } from './financeiro.service';
+import { LancamentoManualService } from './lancamento-manual.service';
 
 @Module({
   imports: [PrismaModule, AlertasModule],
@@ -28,6 +29,7 @@ import { FinanceiroService } from './financeiro.service';
     FinanceiroService,
     AcordosService,
     PagamentosSelecionadosService,
+    LancamentoManualService,
     BuscaFinanceiraService,
     { provide: APP_INTERCEPTOR, useClass: NegotiatedTitleInterceptor },
   ],

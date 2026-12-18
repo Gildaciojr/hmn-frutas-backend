@@ -5,33 +5,25 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { createHash } from 'node:crypto';
 import { Prisma, TipoTransacao } from '@prisma/client';
+import {
+  CHAVE_OPERACAO as UUID,
+  identidadeDuravel,
+  sha256,
+} from '../common/utils/identidade-duravel';
 import { PrismaService } from '../prisma/prisma.service';
 import { FinanceiroService } from './financeiro.service';
 import { openFinancialStatuses, serializableTransaction } from './financial-state';
 import type { RegistrarPagamentosSelecionadosDto } from './dto/pagamentos-selecionados.dto';
 
 const ENTIDADE = 'PagamentoSelecionado';
-const UUID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const sha256 = (value: string) =>
-  createHash('sha256').update(value).digest('hex');
 
 /**
  * Identidade durável da operação: é a chave primária da linha de auditoria (imutável por trigger),
  * gravada na mesma transação dos pagamentos. A mesma chave nunca registra duas operações.
  */
 export function operacaoPagamentoId(atorId: string, chave: string): string {
-  const hash = sha256(`${ENTIDADE}:${atorId}:${chave.toLowerCase()}`);
-  return [
-    hash.slice(0, 8),
-    hash.slice(8, 12),
-    hash.slice(12, 16),
-    hash.slice(16, 20),
-    hash.slice(20, 32),
-  ].join('-');
+  return identidadeDuravel(ENTIDADE, atorId, chave);
 }
 
 export function impressaoPagamento(

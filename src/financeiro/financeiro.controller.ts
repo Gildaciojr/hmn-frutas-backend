@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   Param,
   Post,
   Query,
@@ -11,6 +12,7 @@ import {
 } from '@nestjs/common';
 
 import { FinanceiroService } from './financeiro.service';
+import { LancamentoManualService } from './lancamento-manual.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 
 import { CreateTransacaoDto } from './dto/create-transacao.dto';
@@ -26,7 +28,10 @@ import type { JwtPayload } from '../auth/auth.service';
 @UseGuards(JwtAuthGuard)
 @Controller('financeiro')
 export class FinanceiroController {
-  constructor(private readonly financeiroService: FinanceiroService) {}
+  constructor(
+    private readonly financeiroService: FinanceiroService,
+    private readonly lancamentos: LancamentoManualService,
+  ) {}
 
   ////////////////////////////////////////////////////////////
   // RESUMO
@@ -194,10 +199,27 @@ export class FinanceiroController {
   ////////////////////////////////////////////////////////////
 
   @Post()
-  create(
+  async create(
     @Body()
     data: CreateTransacaoDto,
+    @Req() request: Request & { user: JwtPayload },
+    @Headers('idempotency-key') chave: string | undefined,
+    @Res({ passthrough: true }) response: Response,
   ) {
-    return this.financeiroService.createTransacaoManual(data);
+    const { lancamento, repetida } = await this.lancamentos.registrar(
+      data,
+      { id: request.user.sub, nome: request.user.nome },
+      chave,
+    );
+    if (repetida) response.setHeader('Idempotency-Replayed', 'true');
+    return lancamento;
+  }
+
+  @Get('lancamentos/:chave')
+  consultarLancamento(
+    @Param('chave') chave: string,
+    @Req() request: Request & { user: JwtPayload },
+  ) {
+    return this.lancamentos.consultar(chave, request.user.sub);
   }
 }
