@@ -1,6 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
 import { requireAuditReason } from '../gestao/audit-context';
 import { cadastroWhere } from '../gestao/gestao.dto';
+import {
+  diasAteVencimento,
+  formatOperationalDate,
+} from '../common/utils/report-period';
 import { serializableTransaction } from '../financeiro/financial-state';
 import { Injectable, NotFoundException } from '@nestjs/common';
 
@@ -798,29 +802,19 @@ export class FornecedoresService {
       }
     }
 
-    const hoje = new Date();
-
-    hoje.setHours(0, 0, 0, 0);
-
     for (const transacao of transacoes) {
       if (!transacao.vencimento) {
         continue;
       }
 
-      const vencimento = new Date(transacao.vencimento);
-
-      vencimento.setHours(0, 0, 0, 0);
-
-      const diferencaDias = Math.ceil(
-        (vencimento.getTime() - hoje.getTime()) / (1000 * 60 * 60 * 24),
-      );
+      const diferencaDias = diasAteVencimento(transacao.vencimento);
 
       if (diferencaDias < 0) {
         await this.criarAlertaFornecedor(
           fornecedorId,
           TipoAlertaFornecedor.VENCIDO,
-          `Existe pagamento vencido para este fornecedor desde ${vencimento.toLocaleDateString(
-            'pt-BR',
+          `Existe pagamento vencido para este fornecedor desde ${formatOperationalDate(
+            transacao.vencimento,
           )}.`,
         );
       } else if (diferencaDias <= 7) {

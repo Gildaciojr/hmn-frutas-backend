@@ -21,80 +21,29 @@ export class EstoqueService {
     // AGGREGATES
     ////////////////////////////////////////////////////////////
 
+    // Cancelar o negócio não devolve a mercadoria por si só: o peso físico segue
+    // o destino escolhido no cancelamento; valores, frutas e contagens seguem
+    // somente as operações comerciais válidas.
+    const pesoComprado = await tx.compra.aggregate({
+      where: { OR: [{ status: { not: 'CANCELADA' } }, { cancelamentoMantemEstoque: true }] },
+      _sum: { kgBruto: true },
+    });
+    const pesoVendido = await tx.venda.aggregate({
+      where: { OR: [{ status: { not: StatusVenda.CANCELADA } }, { cancelamentoSemRetorno: true }] },
+      _sum: { pesoBruto: true },
+    });
+
     const [comprasAgg, vendasAgg, comprasRecentes, vendasRecentes] =
       [
-        //////////////////////////////////////////////////////////
-        // COMPRAS
-        //////////////////////////////////////////////////////////
-
         await tx.compra.aggregate({
-          where: { OR: [{ status: { not: 'CANCELADA' } }, { cancelamentoMantemEstoque: true }] },
-          _sum: {
-            //////////////////////////////////////////////////////
-            // ESTOQUE REAL
-            //////////////////////////////////////////////////////
-
-            kgBruto: true,
-
-            //////////////////////////////////////////////////////
-            // OPERACIONAL
-            //////////////////////////////////////////////////////
-
-            kgLiquido: true,
-
-            //////////////////////////////////////////////////////
-            // FINANCEIRO
-            //////////////////////////////////////////////////////
-
-            valorTotal: true,
-
-            //////////////////////////////////////////////////////
-            // FRUTAS
-            //////////////////////////////////////////////////////
-
-            quantidadeFrutas: true,
-
-            mediaFruta: true,
-          },
-
+          where: { status: { not: 'CANCELADA' } },
+          _sum: { kgLiquido: true, valorTotal: true, quantidadeFrutas: true, mediaFruta: true },
           _count: true,
         }),
 
-        //////////////////////////////////////////////////////////
-        // VENDAS
-        //////////////////////////////////////////////////////////
-
         await tx.venda.aggregate({
-          where: {
-            OR: [{ status: { not: StatusVenda.CANCELADA } }, { cancelamentoSemRetorno: true }],
-          },
-
-          _sum: {
-            //////////////////////////////////////////////////////
-            // ESTOQUE REAL
-            //////////////////////////////////////////////////////
-
-            pesoBruto: true,
-
-            //////////////////////////////////////////////////////
-            // OPERACIONAL
-            //////////////////////////////////////////////////////
-
-            pesoLiquido: true,
-
-            //////////////////////////////////////////////////////
-            // FINANCEIRO
-            //////////////////////////////////////////////////////
-
-            valorTotal: true,
-
-            //////////////////////////////////////////////////////
-            // FRUTAS
-            //////////////////////////////////////////////////////
-
-            quantidadeFrutas: true,
-          },
-
+          where: { status: { not: StatusVenda.CANCELADA } },
+          _sum: { pesoLiquido: true, valorTotal: true, quantidadeFrutas: true },
           _count: true,
         }),
 
@@ -143,7 +92,7 @@ export class EstoqueService {
     // COMPRAS
     ////////////////////////////////////////////////////////////
 
-    const totalKgComprado = Number(comprasAgg._sum.kgBruto ?? 0);
+    const totalKgComprado = Number(pesoComprado._sum.kgBruto ?? 0);
 
     const totalKgLiquidoComprado = Number(comprasAgg._sum.kgLiquido ?? 0);
 
@@ -164,7 +113,7 @@ export class EstoqueService {
     // VENDAS
     ////////////////////////////////////////////////////////////
 
-    const totalKgVendido = Number(vendasAgg._sum.pesoBruto ?? 0);
+    const totalKgVendido = Number(pesoVendido._sum.pesoBruto ?? 0);
 
     const totalKgLiquidoVendido = Number(vendasAgg._sum.pesoLiquido ?? 0);
 

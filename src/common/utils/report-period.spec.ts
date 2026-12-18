@@ -1,4 +1,5 @@
 import {
+  diasAteVencimento,
   getBusinessTodayYmd,
   getOperationalDateRange,
   parseOperationalDate,
@@ -52,9 +53,39 @@ describe('operational civil dates', () => {
 });
 
 describe('civil date presentation', () => {
-  it.each(['2026-12-10', '2026-12-31', '2027-01-01', '2028-02-29'])('retains the stored civil day %s', day => {
-    const expected = day.slice(8,10)+'/'+day.slice(5,7)+'/'+day.slice(0,4);
-    expect(formatOperationalDate(new Date(day+'T00:00:00Z'))).toBe(expected);
-    expect(formatOperationalDate(day+'T00:00:00.000Z')).toBe(expected);
+  it.each(['2026-12-10', '2026-12-31', '2027-01-01', '2028-02-29'])(
+    'retains the stored civil day %s',
+    (day) => {
+      const expected =
+        day.slice(8, 10) + '/' + day.slice(5, 7) + '/' + day.slice(0, 4);
+      expect(formatOperationalDate(new Date(day + 'T00:00:00Z'))).toBe(
+        expected,
+      );
+      expect(formatOperationalDate(day + 'T00:00:00.000Z')).toBe(expected);
+    },
+  );
+});
+
+describe('dias até o vencimento em qualquer fuso do servidor', () => {
+  const original = process.env.TZ;
+  afterEach(() => {
+    if (original === undefined) delete process.env.TZ;
+    else process.env.TZ = original;
   });
+  it.each(['UTC', 'America/Sao_Paulo', 'Asia/Tokyo', 'Pacific/Honolulu'])(
+    'usa o dia civil de São Paulo com o servidor em %s',
+    (fuso) => {
+      process.env.TZ = fuso;
+      // 23h30 de 18/12 em São Paulo já é 19/12 em UTC.
+      const noite = new Date('2026-12-19T02:30:00.000Z');
+      const dia = (d: string) =>
+        diasAteVencimento(new Date(`${d}T00:00:00.000Z`), noite);
+      expect([
+        dia('2026-12-17'),
+        dia('2026-12-18'),
+        dia('2026-12-19'),
+        dia('2026-12-25'),
+      ]).toEqual([-1, 0, 1, 7]);
+    },
+  );
 });

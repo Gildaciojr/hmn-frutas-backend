@@ -376,34 +376,43 @@ export class FinanceiroService {
     }
 
     const [compras, vendas, usuariosCompras, usuariosVendas] =
-      await Promise.all([
-        tipo === 'VENDAS'
-          ? Promise.resolve<ProducaoCompra[]>([])
-          : this.prisma.compra.findMany({
-              where: compraWhere,
-              include: { fornecedor: { select: { nome: true } } },
-              orderBy: [{ dataCompra: 'desc' }, { id: 'desc' }],
-            }),
-        tipo === 'COMPRAS'
-          ? Promise.resolve<ProducaoVenda[]>([])
-          : this.prisma.venda.findMany({
-              where: vendaWhere,
-              include: { cliente: { select: { nome: true } } },
-              orderBy: [{ dataVenda: 'desc' }, { id: 'desc' }],
-            }),
-        tipo === 'VENDAS'
-          ? Promise.resolve([])
-          : this.prisma.compra.groupBy({
-              by: ['usuarioResponsavelId', 'usuarioResponsavelNome'],
-              where: compraOptionsWhere,
-            }),
-        tipo === 'COMPRAS'
-          ? Promise.resolve([])
-          : this.prisma.venda.groupBy({
-              by: ['usuarioResponsavelId', 'usuarioResponsavelNome'],
-              where: vendaOptionsWhere,
-            }),
-      ]);
+      // As quatro leituras saem da mesma fotografia do banco: lista, totais e
+      // responsáveis não se contradizem com operações gravadas no meio do relatório.
+      await this.prisma.$transaction(
+        async (tx) =>
+          [
+            tipo === 'VENDAS'
+              ? ([] as ProducaoCompra[])
+              : await tx.compra.findMany({
+                  where: compraWhere,
+                  include: { fornecedor: { select: { nome: true } } },
+                  orderBy: [{ dataCompra: 'desc' }, { id: 'desc' }],
+                }),
+            tipo === 'COMPRAS'
+              ? ([] as ProducaoVenda[])
+              : await tx.venda.findMany({
+                  where: vendaWhere,
+                  include: { cliente: { select: { nome: true } } },
+                  orderBy: [{ dataVenda: 'desc' }, { id: 'desc' }],
+                }),
+            tipo === 'VENDAS'
+              ? []
+              : await tx.compra.groupBy({
+                  by: ['usuarioResponsavelId', 'usuarioResponsavelNome'],
+                  where: compraOptionsWhere,
+                }),
+            tipo === 'COMPRAS'
+              ? []
+              : await tx.venda.groupBy({
+                  by: ['usuarioResponsavelId', 'usuarioResponsavelNome'],
+                  where: vendaOptionsWhere,
+                }),
+          ] as const,
+        {
+          isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+          timeout: 30000,
+        },
+      );
 
     const availableUsers = new Map<string, { id: string; nome: string }>();
     for (const item of [...usuariosCompras, ...usuariosVendas]) {
@@ -636,6 +645,7 @@ export class FinanceiroService {
             clienteId,
 
             tipo: TipoTransacao.ENTRADA,
+            statusFinanceiro: { not: StatusFinanceiro.CANCELADO },
           },
 
           _sum: {
@@ -654,6 +664,7 @@ export class FinanceiroService {
             clienteId,
 
             tipo: TipoTransacao.SAIDA,
+            statusFinanceiro: { not: StatusFinanceiro.CANCELADO },
           },
 
           _sum: {

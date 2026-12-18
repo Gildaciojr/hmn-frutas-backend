@@ -658,41 +658,48 @@ export class DashboardService {
     ////////////////////////////////////////////////////////////
 
     // Acordos: o título original fica só com o que já foi pago; a obrigação
-    // consolidada responde pelo restante. Acordo revertido não entra.
+    // consolidada responde pelo restante. Título cancelado e saldo baixado não
+    // entram, igual ao resumo financeiro oficial.
     const semDuplicidade: Prisma.TransacaoWhereInput = {
       substituidaPorAcordoId: null,
-      NOT: { acordoOrigemId: { not: null }, statusFinanceiro: 'CANCELADO' },
+      statusFinanceiro: { not: 'CANCELADO' },
     };
-    const [entradas, saidas, despesasOperacionais, negociados] = await Promise.all([
-      this.prisma.transacao.aggregate({
-        where: {
-          ...semDuplicidade,
-          tipo: TipoTransacao.ENTRADA,
-        },
+    const [entradas, saidas, despesasOperacionais, negociados] =
+      await this.prisma.$transaction(
+        [
+          this.prisma.transacao.aggregate({
+            where: {
+              ...semDuplicidade,
+              tipo: TipoTransacao.ENTRADA,
+            },
 
-        _sum: {
-          valor: true,
-        },
-      }),
+            _sum: {
+              valor: true,
+              valorBaixado: true,
+            },
+          }),
 
-      this.prisma.transacao.aggregate({
-        where: {
-          ...semDuplicidade,
-          tipo: TipoTransacao.SAIDA,
-        },
+          this.prisma.transacao.aggregate({
+            where: {
+              ...semDuplicidade,
+              tipo: TipoTransacao.SAIDA,
+            },
 
-        _sum: {
-          valor: true,
-        },
-      }),
+            _sum: {
+              valor: true,
+              valorBaixado: true,
+            },
+          }),
 
-      this.prisma.despesaOperacional.findMany(),
+          this.prisma.despesaOperacional.findMany(),
 
-      this.prisma.transacao.findMany({
-        where: { substituidaPorAcordoId: { not: null } },
-        select: { tipo: true, valorPago: true },
-      }),
-    ]);
+          this.prisma.transacao.findMany({
+            where: { substituidaPorAcordoId: { not: null } },
+            select: { tipo: true, valorPago: true },
+          }),
+        ],
+        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+      );
     const pagoAntes = (tipo: TipoTransacao) =>
       negociados
         .filter((t) => t.tipo === tipo)
@@ -703,10 +710,14 @@ export class DashboardService {
     ////////////////////////////////////////////////////////////
 
     const totalEntradas =
-      Number(entradas._sum.valor ?? 0) + pagoAntes(TipoTransacao.ENTRADA);
+      Number(entradas._sum.valor ?? 0) -
+      Number(entradas._sum.valorBaixado ?? 0) +
+      pagoAntes(TipoTransacao.ENTRADA);
 
     const totalSaidas =
-      Number(saidas._sum.valor ?? 0) + pagoAntes(TipoTransacao.SAIDA);
+      Number(saidas._sum.valor ?? 0) -
+      Number(saidas._sum.valorBaixado ?? 0) +
+      pagoAntes(TipoTransacao.SAIDA);
 
     ////////////////////////////////////////////////////////////
     // DESPESAS OPERACIONAIS

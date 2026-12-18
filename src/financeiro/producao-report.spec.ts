@@ -80,7 +80,7 @@ describe('production report JSON/PDF single source', () => {
     { usuarioResponsavelId: userId, usuarioResponsavelNome: 'Ana' },
     { usuarioResponsavelId: otherId, usuarioResponsavelNome: 'Bia' },
   ];
-  const prisma = {
+  const leitura = {
     compra: {
       findMany: compraFind,
       groupBy: jest.fn(() => Promise.resolve(options)),
@@ -90,6 +90,17 @@ describe('production report JSON/PDF single source', () => {
       groupBy: jest.fn(() => Promise.resolve(options)),
     },
   };
+  const transaction = jest.fn(
+    (
+      work: (tx: typeof leitura) => Promise<unknown>,
+      opcoes?: { isolationLevel?: Prisma.TransactionIsolationLevel },
+    ) => {
+      void opcoes;
+      return work(leitura);
+    },
+  );
+  // Somente a transação existe: uma leitura fora da fotografia falharia aqui.
+  const prisma = { $transaction: transaction };
   let service: FinanceiroService;
   let app: INestApplication<Server>;
 
@@ -158,6 +169,18 @@ describe('production report JSON/PDF single source', () => {
     expect(
       data.producaoPorUsuario.reduce((n, row) => n + row.quantidadeVendas, 0),
     ).toBe(205);
+  });
+
+  it('reads lists, totals and users from a single snapshot', async () => {
+    transaction.mockClear();
+    await service.obterDadosRelatorioProducao({
+      dataInicial: '2026-07-01',
+      dataFinal: '2026-07-31',
+    });
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(transaction.mock.calls[0][1]?.isolationLevel).toBe(
+      Prisma.TransactionIsolationLevel.RepeatableRead,
+    );
   });
 
   it('filters by UUID without removing other available user options', async () => {

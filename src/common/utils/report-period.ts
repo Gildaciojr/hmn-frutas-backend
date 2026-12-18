@@ -58,3 +58,13 @@ export function formatOperationalDate(value?: Date | string | null): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return '-';
   return ymd.slice(8, 10) + '/' + ymd.slice(5, 7) + '/' + ymd.slice(0, 4);
 }
+
+/** Dias civis de São Paulo até o vencimento; negativo quando vencido. Não depende do fuso do servidor. */
+export function diasAteVencimento(
+  vencimento: Date,
+  now: Date = new Date(),
+): number {
+  const dia = parseOperationalDate(vencimento.toISOString().slice(0, 10));
+  const hoje = parseOperationalDate(getBusinessTodayYmd(now));
+  return Math.round((dia.getTime() - hoje.getTime()) / 86400000);
+}
