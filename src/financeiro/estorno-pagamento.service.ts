@@ -260,8 +260,6 @@ export class EstornoPagamentoService {
       return 'Este pagamento pertence a um acordo financeiro. Reverta o acordo para alterar seus pagamentos.';
     if (t.statusFinanceiro === StatusFinanceiro.CANCELADO)
       return 'O título está cancelado. Pagamentos de título cancelado não podem ser estornados.';
-    if (t.statusFinanceiro === StatusFinanceiro.BAIXADO)
-      return 'O saldo deste título foi encerrado. Um estorno reabriria um saldo já baixado; trate o encerramento antes.';
     return null;
   }
 
@@ -300,17 +298,27 @@ export class EstornoPagamentoService {
         (p) => p.transacao.clienteId ?? p.transacao.fornecedorId ?? '',
       ),
     );
-    if (tipos.size !== 1 || pessoas.size !== 1 || pessoas.has(''))
+    if (tipos.size !== 1 || pessoas.has(''))
       throw new BadRequestException(
-        'Cancele pagamentos de uma única pessoa e de um único tipo por vez.',
+        'Cancele pagamentos ou recebimentos, nunca os dois tipos na mesma seleção.',
       );
     const primeiro = pagamentos[0];
     const tipo = primeiro.transacao.tipo;
+    const nomes = new Map<string, string>();
+    for (const p of pagamentos) {
+      const t = p.transacao;
+      const nome =
+        tipo === TipoTransacao.ENTRADA
+          ? t.cliente?.nome
+          : t.fornecedor && nomeCompleto(t.fornecedor);
+      if (nome) nomes.set(t.clienteId ?? t.fornecedorId ?? '', nome);
+    }
     const pessoa =
-      tipo === TipoTransacao.ENTRADA
-        ? primeiro.transacao.cliente?.nome
-        : primeiro.transacao.fornecedor &&
-          nomeCompleto(primeiro.transacao.fornecedor);
+      nomes.size === 1
+        ? [...nomes.values()][0]
+        : nomes.size > 1
+          ? `${nomes.size} ${tipo === TipoTransacao.ENTRADA ? 'clientes' : 'fornecedores'}: ${[...nomes.values()].join(', ')}`
+          : undefined;
 
     const porTitulo = new Map<string, PagamentoCompleto[]>();
     for (const p of pagamentos)
@@ -378,6 +386,13 @@ export class EstornoPagamentoService {
         compraId: pagamento.transacao.compraId,
         vendaId: pagamento.transacao.vendaId,
         documento: doc,
+        pessoaId:
+          pagamento.transacao.clienteId ?? pagamento.transacao.fornecedorId,
+        pessoaNome: pagamento.transacao.cliente
+          ? pagamento.transacao.cliente.nome
+          : pagamento.transacao.fornecedor
+            ? nomeCompleto(pagamento.transacao.fornecedor)
+            : null,
         valor: texto(pagamento.valor),
         formaPagamento: pagamento.formaPagamento,
         pagoEm: pagamento.pagoEm.toISOString(),
@@ -385,6 +400,9 @@ export class EstornoPagamentoService {
         pagoDepois: texto(titulo.pagoDepois),
         saldoAntes: texto(titulo.antes.valorRestante),
         saldoDepois: texto(titulo.depois.valorRestante),
+        saldoEncerrado: texto(
+          new Prisma.Decimal(pagamento.transacao.valorBaixado ?? 0),
+        ),
         statusAntes: titulo.antes.statusFinanceiro,
         statusDepois: titulo.depois.statusFinanceiro,
       })),

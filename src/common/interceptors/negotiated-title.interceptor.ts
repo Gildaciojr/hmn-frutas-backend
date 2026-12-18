@@ -31,13 +31,22 @@ export class NegotiatedTitleInterceptor implements NestInterceptor {
     const request = context.switchToHttp().getRequest<{ method: string }>();
     return next.handle().pipe(mergeMap((value: unknown) => from(request.method === 'GET' ? this.enrich(value) : Promise.resolve(project(value, new Map())))));
   }
+  private buscarVinculos(ids: string[]) {
+    return this.prisma.acordoTitulo.findMany({ where: { OR: [{ transacaoId: { in: ids } }, { transacao: { compraId: { in: ids } } }, { transacao: { vendaId: { in: ids } } }] },
+      include: { transacao: { select: { compraId: true, vendaId: true, substituidaPorAcordoId: true, clienteId: true, fornecedorId: true } }, acordo: { include: { titulo: { select: { valorPago: true, valorRestante: true } } } } }, orderBy: { acordo: { createdAt: 'desc' } } });
+  }
   private async enrich(value: unknown) {
     const ids = new Set<string>();
     function scan(v: unknown) { if (Array.isArray(v)) { v.forEach(scan); return; } if (!record(v)) return; if (typeof v.id === 'string') ids.add(v.id); Object.values(v).forEach(scan); }
     scan(value);
     if (!ids.size) return value;
-    const links = await this.prisma.acordoTitulo.findMany({ where: { OR: [{ transacaoId: { in: [...ids] } }, { transacao: { compraId: { in: [...ids] } } }, { transacao: { vendaId: { in: [...ids] } } }] },
-      include: { transacao: { select: { compraId: true, vendaId: true, substituidaPorAcordoId: true, clienteId: true, fornecedorId: true } }, acordo: { include: { titulo: { select: { valorPago: true, valorRestante: true } } } } }, orderBy: { acordo: { createdAt: 'desc' } } });
+    // O PostgreSQL limita os parâmetros de uma consulta (32.767) e cada id é usado três vezes:
+    // respostas grandes (histórico completo) são consultadas em lotes para nunca estourar o limite.
+    const todos = [...ids];
+    const links: Awaited<ReturnType<NegotiatedTitleInterceptor['buscarVinculos']>> = [];
+    for (let inicio = 0; inicio < todos.length; inicio += 2000) links.push(...(await this.buscarVinculos(todos.slice(inicio, inicio + 2000))));
+    // A precedência entre acordos é global (o mais recente vence), não por lote.
+    links.sort((x, y) => y.acordo.createdAt.getTime() - x.acordo.createdAt.getTime());
     const states = new Map<string, AgreementState>();
     for (const link of links) {
       const a = link.acordo;
