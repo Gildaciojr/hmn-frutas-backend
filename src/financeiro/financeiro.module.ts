@@ -1,5 +1,8 @@
 import { AcordosController } from './acordos.controller';
 import { AcordosService } from './acordos.service';
+import { BuscaFinanceiraService } from './busca-financeira.service';
+import { PagamentosSelecionadosController } from './pagamentos-selecionados.controller';
+import { PagamentosSelecionadosService } from './pagamentos-selecionados.service';
 import { Module } from '@nestjs/common';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { NegotiatedTitleInterceptor } from '../common/interceptors/negotiated-title.interceptor';
@@ -15,11 +18,17 @@ import { FinanceiroService } from './financeiro.service';
 @Module({
   imports: [PrismaModule, AlertasModule],
 
-  controllers: [FinanceiroController, AcordosController],
+  controllers: [
+    FinanceiroController,
+    AcordosController,
+    PagamentosSelecionadosController,
+  ],
 
   providers: [
     FinanceiroService,
     AcordosService,
+    PagamentosSelecionadosService,
+    BuscaFinanceiraService,
     { provide: APP_INTERCEPTOR, useClass: NegotiatedTitleInterceptor },
   ],
 

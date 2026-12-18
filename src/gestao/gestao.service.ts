@@ -72,6 +72,7 @@ export class GestaoService {
       'Venda',
       'Transacao',
       'PagamentoTransacao',
+      'PagamentoSelecionado',
       'DespesaOperacional',
       'PerdaEstoque',
       'AcordoFinanceiro',

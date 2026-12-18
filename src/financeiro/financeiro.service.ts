@@ -1176,6 +1176,19 @@ export class FinanceiroService {
       },
     });
 
+    // Operador responsável: registrado pela auditoria imutável no momento do pagamento.
+    const autoria = await this.prisma.auditoriaOperacional.findMany({
+      where: {
+        entidade: 'PagamentoTransacao',
+        acao: 'PAGAMENTO',
+        entidadeId: { in: pagamentos.map((pagamento) => pagamento.id) },
+      },
+      select: { entidadeId: true, operadorNome: true, chave: true },
+    });
+    const autorPorPagamento = new Map(
+      autoria.map((registro) => [registro.entidadeId, registro]),
+    );
+
     ////////////////////////////////////////////////////////////
     // TOTAL PAGO
     ////////////////////////////////////////////////////////////
@@ -1262,6 +1275,10 @@ export class FinanceiroService {
         vencimento: pagamento.vencimento,
 
         observacoes: pagamento.observacoes,
+
+        operador: autorPorPagamento.get(pagamento.id)?.operadorNome ?? null,
+
+        operacaoId: autorPorPagamento.get(pagamento.id)?.chave || null,
 
         createdAt: pagamento.createdAt,
       })),
@@ -1966,6 +1983,14 @@ export class FinanceiroService {
         throw new BadRequestException(
           'Fornecedor não possui débitos pendentes',
         );
+      // Quem escolhe as cargas é o operador. Com um único título em aberto não há escolha e o
+      // contrato permanece; com dois ou mais, o valor nunca é distribuído automaticamente.
+      if (titles.length > 1)
+        throw new ConflictException({
+          code: 'SELECAO_DE_CARGAS_OBRIGATORIA',
+          message:
+            'Este fornecedor tem mais de uma carga em aberto. Escolha no Financeiro exatamente quais cargas deseja pagar. Nada foi registrado.',
+        });
       const total = titles.reduce(
         (sum, title) => sum.add(title.valorRestante ?? 0),
         new Prisma.Decimal(0),

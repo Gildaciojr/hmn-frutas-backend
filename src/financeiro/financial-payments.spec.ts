@@ -414,7 +414,7 @@ describe('atomic payment events and financial projections', () => {
     expect(f.state.events).toHaveLength(1);
     expect(f.prisma.$transaction).toHaveBeenCalledTimes(3);
   });
-  it('FIFO follows due date, ignores wrong direction/cancelled/paid, creates one event per title', async () => {
+  it('supplier payment never distributes a total among open titles, and keeps the contract for a single one', async () => {
     const f = await fixture([
       title('later', {
         fornecedorId: 'supplier',
@@ -443,21 +443,27 @@ describe('atomic payment events and financial projections', () => {
       }),
       title('wrong-direction', { fornecedorId: 'supplier' }),
     ]);
-    const result = await f.service.registrarPagamentoFornecedor('supplier', {
-      valor: 150,
-      formaPagamento: FormaPagamento.PIX,
+    await expect(
+      f.service.registrarPagamentoFornecedor('supplier', {
+        valor: 150,
+        formaPagamento: FormaPagamento.PIX,
+      }),
+    ).rejects.toMatchObject({
+      response: { code: 'SELECAO_DE_CARGAS_OBRIGATORIA' },
     });
-    expect(result.transacoesAtualizadas).toEqual(['earlier', 'later']);
-    expect(result.valorNaoUtilizado).toBe(0);
-    expect(f.state.events.map((payment) => Number(payment.valor))).toEqual([
-      100, 50,
+    expect(f.state.events).toHaveLength(0);
+    const single = await fixture([
+      title('only', { fornecedorId: 'supplier', tipo: 'SAIDA', vendaId: null }),
+      title('wrong-direction', { fornecedorId: 'supplier' }),
     ]);
-    expect(
-      f.state.titles.find((item) => item.id === 'later')?.statusFinanceiro,
-    ).toBe('PARCIAL');
-    expect(
-      f.state.titles.find((item) => item.id === 'earlier')?.statusFinanceiro,
-    ).toBe('PAGO');
+    const result = await single.service.registrarPagamentoFornecedor(
+      'supplier',
+      { valor: 40, formaPagamento: FormaPagamento.PIX },
+    );
+    expect(result.transacoesAtualizadas).toEqual(['only']);
+    expect(single.state.events.map((payment) => Number(payment.valor))).toEqual(
+      [40],
+    );
     const overpaid = await fixture([
       title('t1', { fornecedorId: 'supplier', tipo: 'SAIDA', vendaId: null }),
     ]);
