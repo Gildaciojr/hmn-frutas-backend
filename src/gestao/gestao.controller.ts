@@ -20,6 +20,7 @@ import { RejectedIntention } from '../common/utils/intention-rejection';
 import { GestaoService } from './gestao.service';
 import {
   ConsultarAuditoriaDto,
+  ExcluirCadastroDto,
   SituacaoCadastroDto,
   TipoCadastro,
 } from './gestao.dto';
@@ -58,6 +59,33 @@ export class GestaoController {
         requireKey: true,
         key,
       });
+    } catch (error: unknown) {
+      if (error instanceof RejectedIntention && error.replayed)
+        res.setHeader('Idempotency-Replayed', 'true');
+      if (error instanceof IdempotentReplay) {
+        res.setHeader('Idempotency-Replayed', 'true');
+        return error.snapshot;
+      }
+      throw error;
+    }
+  }
+  @Patch('cadastros/:tipo/:id/exclusao-definitiva')
+  async excluirDefinitivamente(
+    @Param('tipo', new ParseEnumPipe(TipoCadastro)) tipo: TipoCadastro,
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() body: ExcluirCadastroDto,
+    @Req() req: Request & { user: JwtPayload },
+    @Headers('idempotency-key') key: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    try {
+      return await this.service.excluirDefinitivamente(
+        tipo,
+        id,
+        body,
+        req.user.sub,
+        { requireKey: true, key },
+      );
     } catch (error: unknown) {
       if (error instanceof RejectedIntention && error.replayed)
         res.setHeader('Idempotency-Replayed', 'true');

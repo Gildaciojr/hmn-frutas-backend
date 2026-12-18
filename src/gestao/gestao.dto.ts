@@ -33,6 +33,11 @@ export class SituacaoCadastroDto {
   @Equals(true) confirmacao!: boolean;
   @IsDateString() updatedAtEsperado!: string;
 }
+export class ExcluirCadastroDto {
+  @Transform(trim) @IsString() @MinLength(1) @MaxLength(2000) motivo!: string;
+  @Equals(true) confirmacao!: boolean;
+  @IsDateString() updatedAtEsperado!: string;
+}
 export class CancelarCompraDto extends DecisaoCancelamentoDto {
   @Transform(trim) @IsString() @MinLength(1) @MaxLength(2000) motivo!: string;
   @Equals(true) confirmacao!: boolean;

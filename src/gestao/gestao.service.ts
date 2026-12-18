@@ -29,6 +29,7 @@ import {
 } from '../common/utils/operational-intention';
 import {
   TipoCadastro,
+  type ExcluirCadastroDto,
   type SituacaoCadastroDto,
   type CancelarCompraDto,
   type ConsultarAuditoriaDto,
@@ -38,6 +39,17 @@ const entities = {
   FORNECEDOR: 'Fornecedor',
   FAZENDA: 'FazendaFornecedor',
 } as const;
+/** Primeiro vínculo que impede apagar o cadastro; a mesma função decide no gatilho do banco. */
+async function vinculoImpeditivo(
+  db: Pick<Prisma.TransactionClient, '$queryRaw'>,
+  entidade: string,
+  id: string,
+): Promise<string | null> {
+  const [linha] = await db.$queryRaw<{ vinculo: string | null }[]>(
+    Prisma.sql`SELECT hmn_11_registry_dependency(${entidade}::text,${id}::text) AS vinculo`,
+  );
+  return linha.vinculo;
+}
 @Injectable()
 export class GestaoService {
   constructor(private readonly prisma: PrismaService) {}
@@ -76,11 +88,10 @@ export class GestaoService {
     const cliente = tipo === TipoCadastro.CLIENTE;
     const pessoa = cliente ? { clienteId: id } : { fornecedorId: id };
     const natureza = cliente ? TipoTransacao.ENTRADA : TipoTransacao.SAIDA;
-    const [vendas, compras, titulos, pago, aberto, acordos] = await Promise.all(
-      [
+    const [vendas, compras, pago, aberto, acordos, impedimento] =
+      await Promise.all([
         cliente ? this.prisma.venda.count({ where: { clienteId: id } }) : 0,
         this.prisma.compra.count({ where: pessoa }),
-        this.prisma.transacao.count({ where: pessoa }),
         this.prisma.pagamentoTransacao.aggregate({
           where: { transacao: { ...pessoa, tipo: natureza } },
           _sum: { valor: true },
@@ -99,8 +110,8 @@ export class GestaoService {
         this.prisma.acordoFinanceiro.count({
           where: { tipo: natureza, contraparteId: id },
         }),
-      ],
-    );
+        vinculoImpeditivo(this.prisma, entities[tipo], id),
+      ]);
     const operacoes = cliente ? vendas : compras;
     return {
       operacoes,
@@ -110,7 +121,8 @@ export class GestaoService {
         2,
       ),
       titulosAbertos: aberto._count._all,
-      possuiMovimentacoes: vendas + compras + titulos + acordos > 0,
+      possuiMovimentacoes: impedimento !== null && impedimento !== 'FAZENDA',
+      exclusaoDefinitiva: impedimento === null,
     };
   }
   async historico(actorId: string, query: ConsultarAuditoriaDto) {
@@ -212,6 +224,61 @@ export class GestaoService {
         return result;
       },
       async () => ({}),
+    );
+  }
+  /** Apaga o cadastro que nunca teve vínculo. Com qualquer histórico, só a exclusão lógica é possível. */
+  async excluirDefinitivamente(
+    tipo: TipoCadastro,
+    id: string,
+    data: ExcluirCadastroDto,
+    actorId: string,
+    intent: CreationIntent,
+  ) {
+    await this.admin(actorId);
+    if (tipo === TipoCadastro.FAZENDA)
+      throw new BadRequestException(
+        'Fazendas não podem ser apagadas em definitivo.',
+      );
+    const entidade = entities[tipo];
+    return withOperationalIntention(
+      this.prisma,
+      actorId,
+      TipoIntencaoOperacional.CADASTRO_SITUACAO,
+      { tipo, id, definitiva: true, ...data },
+      { ...intent, contexto: entidade + ':' + id },
+      async (tx) => {
+        // Trava o cadastro antes de conferir: quem estiver criando vínculo termina primeiro ou espera.
+        await tx.$queryRaw(
+          tipo === TipoCadastro.CLIENTE
+            ? Prisma.sql`SELECT id FROM "Cliente" WHERE id=${id} FOR UPDATE`
+            : Prisma.sql`SELECT id FROM "Fornecedor" WHERE id=${id} FOR UPDATE`,
+        );
+        const current =
+          tipo === TipoCadastro.CLIENTE
+            ? await tx.cliente.findUnique({ where: { id } })
+            : await tx.fornecedor.findUnique({ where: { id } });
+        if (!current) throw new NotFoundException('Cadastro não encontrado');
+        if (
+          current.updatedAt.toISOString() !==
+          new Date(data.updatedAtEsperado).toISOString()
+        )
+          throw new ConflictException(
+            'Cadastro alterado. Atualize os dados e revise antes de confirmar.',
+          );
+        if ((await vinculoImpeditivo(tx, entidade, id)) !== null)
+          throw new ConflictException(
+            'Este cadastro possui histórico e não pode ser apagado em definitivo. Revise e confirme a exclusão com histórico preservado.',
+          );
+        const where = { id, updatedAt: current.updatedAt };
+        const apagado =
+          tipo === TipoCadastro.CLIENTE
+            ? await tx.cliente.deleteMany({ where })
+            : await tx.fornecedor.deleteMany({ where });
+        if (apagado.count !== 1)
+          throw new ConflictException('Cadastro alterado por outro usuário.');
+        return { id, nome: current.nome, excluido: true };
+      },
+      () => Promise.resolve({}),
     );
   }
   async cancelarCompra(
