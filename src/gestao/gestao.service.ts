@@ -13,12 +13,16 @@ import {
   StatusFinanceiro,
   StatusVenda,
   TipoIntencaoOperacional,
+  TipoTransacao,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { assertExpectedVersion } from '../common/utils/operational-version';
 import { RetornoEstoque, SaldoFinanceiro, type EncerrarSaldoDto } from '../common/dto/decisao-gestao.dto';
 import { baixarSaldoTitulo, resumoFinanceiro, somaPagamentos } from '../common/utils/gestao-saldo';
-import { assertFinancialConsistency } from '../financeiro/financial-state';
+import {
+  assertFinancialConsistency,
+  openFinancialStatuses,
+} from '../financeiro/financial-state';
 import {
   withOperationalIntention,
   type CreationIntent,
@@ -60,6 +64,53 @@ export class GestaoService {
       nome: value.nome,
       ativo: value.ativo,
       updatedAt: value.updatedAt,
+      vinculos:
+        tipo === TipoCadastro.FAZENDA ? null : await this.vinculos(tipo, id),
+    };
+  }
+  /** O que permanece preservado quando o cadastro sai das listas. Somente leitura. */
+  private async vinculos(
+    tipo: TipoCadastro.CLIENTE | TipoCadastro.FORNECEDOR,
+    id: string,
+  ) {
+    const cliente = tipo === TipoCadastro.CLIENTE;
+    const pessoa = cliente ? { clienteId: id } : { fornecedorId: id };
+    const natureza = cliente ? TipoTransacao.ENTRADA : TipoTransacao.SAIDA;
+    const [vendas, compras, titulos, pago, aberto, acordos] = await Promise.all(
+      [
+        cliente ? this.prisma.venda.count({ where: { clienteId: id } }) : 0,
+        this.prisma.compra.count({ where: pessoa }),
+        this.prisma.transacao.count({ where: pessoa }),
+        this.prisma.pagamentoTransacao.aggregate({
+          where: { transacao: { ...pessoa, tipo: natureza } },
+          _sum: { valor: true },
+        }),
+        this.prisma.transacao.aggregate({
+          where: {
+            ...pessoa,
+            tipo: natureza,
+            statusFinanceiro: { in: openFinancialStatuses },
+            valorRestante: { gt: 0 },
+            substituidaPorAcordoId: null,
+          },
+          _sum: { valorRestante: true },
+          _count: { _all: true },
+        }),
+        this.prisma.acordoFinanceiro.count({
+          where: { tipo: natureza, contraparteId: id },
+        }),
+      ],
+    );
+    const operacoes = cliente ? vendas : compras;
+    return {
+      operacoes,
+      acordos,
+      totalPago: new Prisma.Decimal(pago._sum.valor ?? 0).toFixed(2),
+      saldoPendente: new Prisma.Decimal(aberto._sum.valorRestante ?? 0).toFixed(
+        2,
+      ),
+      titulosAbertos: aberto._count._all,
+      possuiMovimentacoes: vendas + compras + titulos + acordos > 0,
     };
   }
   async historico(actorId: string, query: ConsultarAuditoriaDto) {
@@ -73,6 +124,7 @@ export class GestaoService {
       'Transacao',
       'PagamentoTransacao',
       'PagamentoSelecionado',
+      'LancamentoManual',
       'DespesaOperacional',
       'PerdaEstoque',
       'AcordoFinanceiro',
