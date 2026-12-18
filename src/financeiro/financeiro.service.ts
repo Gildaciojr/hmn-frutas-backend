@@ -1573,8 +1573,16 @@ export class FinanceiroService {
       throw new BadRequestException(
         'Pagamento excede o valor restante da transação',
       );
-    const projection = financialProjection(transacao.valor, paid.add(amount));
+    // O saldo já encerrado continua encerrado: só o valor pago muda.
+    const projection = financialProjection(
+      transacao.valor,
+      paid.add(amount),
+      new Prisma.Decimal(transacao.valorBaixado ?? 0),
+    );
     const paidAt = data.pagoEm ? new Date(data.pagoEm) : new Date();
+    if (projection.statusFinanceiro === StatusFinanceiro.BAIXADO)
+      // Quitar o que restou depois de um encerramento parcial muda o título para BAIXADO; a auditoria exige o motivo dessa transição.
+      await tx.$executeRaw`SELECT set_config('hmn.motivo', coalesce(nullif(current_setting('hmn.motivo', true), ''), 'Quitação do saldo remanescente após encerramento parcial'), true)`;
     const pagamento = await tx.pagamentoTransacao.create({
       data: {
         transacaoId: transacao.id,

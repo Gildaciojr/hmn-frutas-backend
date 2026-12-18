@@ -1,3 +1,4 @@
+import { filtroDeVisao } from '../common/utils/arquivo-operacao';
 import { auditContext, requireAuditReason } from '../gestao/audit-context';
 import { withOperationalIntention } from '../common/utils/operational-intention';
 import { DuplicateDocumentRejection } from '../common/utils/intention-rejection';
@@ -87,6 +88,22 @@ export class VendasService {
         },
       ];
     } else where.status = { not: StatusVenda.CANCELADA };
+    // Visão operacional (ativas, canceladas, arquivadas, todas): só muda a visibilidade na lista operacional.
+    if (!filters.incluirSaldoEmAberto) {
+      const visao = await filtroDeVisao(
+        this.prisma,
+        'ArquivoVenda',
+        filters.visao,
+        StatusVenda.CANCELADA,
+      );
+      if (visao.id) where.id = visao.id;
+      if (filters.visao) {
+        delete where.status;
+        if (filters.status) where.status = filters.status;
+        else if (visao.status)
+          where.status = visao.status as Prisma.VendaWhereInput['status'];
+      }
+    }
     if (filters.clienteId) where.clienteId = filters.clienteId;
     else if (filters.cliente?.trim()) {
       const nome = {

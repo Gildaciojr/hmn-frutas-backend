@@ -3,6 +3,7 @@ import {
   IsBoolean,
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -11,6 +12,10 @@ import {
   Min,
 } from 'class-validator';
 import { StatusPagamento, StatusVenda } from '@prisma/client';
+import {
+  VISOES_OPERACAO,
+  type VisaoOperacao,
+} from '../../common/utils/arquivo-operacao';
 
 export class SearchVendaDto {
   @IsOptional()
@@ -36,6 +41,11 @@ export class SearchVendaDto {
   @IsOptional()
   @IsEnum(StatusVenda)
   status?: StatusVenda;
+
+  /** Visão da lista operacional: ativas (padrão), canceladas, arquivadas ou todas. */
+  @IsOptional()
+  @IsIn(VISOES_OPERACAO)
+  visao?: VisaoOperacao;
 
   /** Financeiro: mantém na lista as vendas canceladas que ainda têm saldo a receber (cancelamento com "manter saldo"). */
   @IsOptional()

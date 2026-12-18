@@ -128,7 +128,11 @@ export class EstornoPagamentoService {
   async historico(query: ConsultarHistoricoPagamentosDto) {
     const pagina = query.pagina ?? 1;
     const limite = query.limite ?? 30;
-    const condicoes: Prisma.Sql[] = [Prisma.sql`p.valor > 0`];
+    // Despesas operacionais não têm fornecedor nem cliente: têm ciclo próprio e ficam fora deste histórico.
+    const condicoes: Prisma.Sql[] = [
+      Prisma.sql`p.valor > 0`,
+      Prisma.sql`(t."fornecedorId" IS NOT NULL OR t."clienteId" IS NOT NULL)`,
+    ];
     if (query.tipo)
       condicoes.push(Prisma.sql`t.tipo = ${query.tipo}::"TipoTransacao"`);
     if (query.contraparteId)
@@ -298,7 +302,11 @@ export class EstornoPagamentoService {
         (p) => p.transacao.clienteId ?? p.transacao.fornecedorId ?? '',
       ),
     );
-    if (tipos.size !== 1 || pessoas.has(''))
+    if (pessoas.has(''))
+      throw new BadRequestException(
+        'Este lançamento não pertence a um fornecedor nem a um cliente (por exemplo, uma despesa operacional) e não pode ser cancelado por aqui.',
+      );
+    if (tipos.size !== 1)
       throw new BadRequestException(
         'Cancele pagamentos ou recebimentos, nunca os dois tipos na mesma seleção.',
       );

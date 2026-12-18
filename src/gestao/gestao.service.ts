@@ -1,3 +1,4 @@
+import { estaArquivada } from '../common/utils/arquivo-operacao';
 import { stockBalance, assertStockTransition } from '../common/utils/stock-transaction';
 import {
   BadRequestException,
@@ -388,7 +389,7 @@ export class GestaoService {
         const cancelada = venda.status === 'CANCELADA';
         return {
           tipo, id, numero: venda.numeroPedido, parte: venda.cliente,
-          comercial: { status: venda.status, cancelada, cancelamentoSemRetorno: venda.cancelamentoSemRetorno, motivoCancelamento: venda.motivoCancelamento },
+          comercial: { status: venda.status, cancelada, arquivada: await estaArquivada(tx, 'ArquivoVenda', id), cancelamentoSemRetorno: venda.cancelamentoSemRetorno, motivoCancelamento: venda.motivoCancelamento },
           financeiro: { ...financeiro, statusFinanceiro: titulo?.statusFinanceiro ?? null, tituloId: titulo?.id ?? null, valorTitulo: titulo?.valor ?? null },
           fisico: { pesoBruto: venda.pesoBruto, compraOrigemId: venda.compraOrigemId, podeRetornar: !cancelada && venda.compraOrigemId !== null },
           permissoes: { admin, cancelar: !cancelada && (admin || financeiro.recebido.isZero()), corrigir: !cancelada && (admin || financeiro.recebido.isZero()), encerrarSaldo: admin && financeiro.saldoAtivo.gt(0) && !financeiro.agrupadoEmAcordo },
@@ -401,7 +402,7 @@ export class GestaoService {
       const perdas = await tx.perdaEstoque.count({ where: { compraOrigemId: id, estado: 'EFETIVA' } });
       return {
         tipo, id, numero: compra.numeroFolha, parte: compra.fornecedor,
-        comercial: { status: compra.status, cancelada, cancelamentoMantemEstoque: compra.cancelamentoMantemEstoque, motivoCancelamento: compra.motivoCancelamento },
+        comercial: { status: compra.status, cancelada, arquivada: await estaArquivada(tx, 'ArquivoCompra', id), cancelamentoMantemEstoque: compra.cancelamentoMantemEstoque, motivoCancelamento: compra.motivoCancelamento },
         financeiro: { ...financeiro, statusFinanceiro: titulo?.statusFinanceiro ?? null, tituloId: titulo?.id ?? null, valorTitulo: titulo?.valor ?? null },
         fisico: { pesoBruto: compra.kgBruto, vendasAtivas, perdasEfetivas: perdas, podeDevolver: !cancelada && vendasAtivas === 0 && perdas === 0 },
         permissoes: { admin, cancelar: admin && !cancelada, corrigir: admin && !cancelada, encerrarSaldo: admin && financeiro.saldoAtivo.gt(0) && !financeiro.agrupadoEmAcordo },

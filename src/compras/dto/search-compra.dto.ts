@@ -1,6 +1,7 @@
 import {
   IsDateString,
   IsEnum,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -11,6 +12,7 @@ import {
 import { Type } from 'class-transformer';
 
 import { StatusCompra } from '@prisma/client';
+import { VISOES_OPERACAO, type VisaoOperacao } from '../../common/utils/arquivo-operacao';
 
 export class SearchCompraDto {
   //////////////////////////////////////////////////
@@ -60,6 +62,11 @@ export class SearchCompraDto {
   @IsOptional()
   @IsEnum(StatusCompra)
   status?: StatusCompra;
+
+  /** Visão da lista operacional: ativas (padrão), canceladas, arquivadas ou todas. */
+  @IsOptional()
+  @IsIn(VISOES_OPERACAO)
+  visao?: VisaoOperacao;
 
   //////////////////////////////////////////////////
   // PERÍODO

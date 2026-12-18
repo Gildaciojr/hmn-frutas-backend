@@ -1,3 +1,4 @@
+import { filtroDeVisao } from '../common/utils/arquivo-operacao';
 import { requireAuditReason } from '../gestao/audit-context';
 import { assertAdminActor, somaPagamentos } from '../common/utils/gestao-saldo';
 import { DuplicateDocumentRejection } from '../common/utils/intention-rejection';
@@ -1096,6 +1097,20 @@ export class ComprasService {
     //////////////////////////////////////////////////
 
     where.status = filters.status ?? { not: StatusCompra.CANCELADA };
+    // Visão operacional (ativas, canceladas, arquivadas, todas): só muda a visibilidade na lista.
+    const visao = await filtroDeVisao(
+      this.prisma,
+      'ArquivoCompra',
+      filters.visao,
+      StatusCompra.CANCELADA,
+    );
+    if (visao.id) where.id = visao.id;
+    if (filters.visao) {
+      if (filters.status) where.status = filters.status;
+      else if (visao.status)
+        where.status = visao.status as Prisma.CompraWhereInput['status'];
+      else delete where.status;
+    }
 
     //////////////////////////////////////////////////
     // PERÍODO
