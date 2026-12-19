@@ -5,8 +5,8 @@ import { DuplicateDocumentRejection } from '../common/utils/intention-rejection'
 import { DocumentKind, reserveDocumentNumber } from '../common/utils/document-number';
 import type { VersaoEsperadaDto } from '../common/dto/versao-esperada.dto';
 import { createWithIntention, type CreationIntent } from '../common/utils/operational-intention';
-import { ModalidadeVenda, TipoIntencaoOperacional } from '@prisma/client';
-import { totalDaVenda } from './venda-modalidade';
+import { ModalidadeVenda, ResponsabilidadeFrete, TipoIntencaoOperacional } from '@prisma/client';
+import { assertResponsabilidadeFrete, modalidadeDaResponsabilidade, tipoFreteDaResponsabilidade, totalDaVenda } from './venda-modalidade';
 import { RetornoEstoque, SaldoFinanceiro } from '../common/dto/decisao-gestao.dto';
 import { assertAdminActor, baixarSaldoTitulo, somaPagamentos } from '../common/utils/gestao-saldo';
 import { assertExpectedVersion, type HttpMutationContext } from '../common/utils/operational-version';
@@ -381,8 +381,10 @@ export class VendasService {
       // Frete e ICMS/outros informados nesta venda são descontados do total a receber.
       // O ICMS da compra de origem não é herdado: já foi descontado na própria compra.
       const icmsVenda = new Prisma.Decimal(data.icmsOutros ?? 0);
-      const modalidadeVenda = data.modalidadeVenda ?? ModalidadeVenda.VENDA_COLOCADA;
-      const valorTotal = totalDaVenda(modalidadeVenda, valorMelancia, freteTotal, icmsVenda);
+      const responsabilidadeFrete = data.responsabilidadeFrete ?? null;
+      assertResponsabilidadeFrete(responsabilidadeFrete, freteTotal, data.custoFreteTransportador);
+      const modalidadeVenda = modalidadeDaResponsabilidade(responsabilidadeFrete) ?? data.modalidadeVenda ?? ModalidadeVenda.VENDA_COLOCADA;
+      const valorTotal = totalDaVenda(modalidadeVenda, valorMelancia, freteTotal, icmsVenda, responsabilidadeFrete);
       assertPrice(precoMelancia);
       assertMoney(valorMelancia, 'Valor da melancia', true);
       assertMoney(freteTotal, 'Frete');
@@ -546,9 +548,16 @@ export class VendasService {
 
             destino: data.destino,
 
-            tipoFrete: data.tipoFrete,
+            tipoFrete: tipoFreteDaResponsabilidade(responsabilidadeFrete) ?? data.tipoFrete,
 
             modalidadeVenda,
+
+            responsabilidadeFrete,
+
+            custoFreteTransportador:
+              responsabilidadeFrete === ResponsabilidadeFrete.EMPRESA_COBRA_DO_CLIENTE && data.custoFreteTransportador !== undefined
+                ? new Prisma.Decimal(data.custoFreteTransportador)
+                : null,
 
             ////////////////////////////////////////////////////
             // CAMINHÃO
@@ -1252,8 +1261,14 @@ export class VendasService {
       }
 
       // Omitir a modalidade preserva a persistida; mudar exige confirmação que recompõe o total.
-      const modalidadeVenda = data.modalidadeVenda ?? venda.modalidadeVenda;
-      const modalidadeAlterada = modalidadeVenda !== venda.modalidadeVenda;
+      const responsabilidadeFrete = data.responsabilidadeFrete ?? venda.responsabilidadeFrete;
+      const conversaoFrete = data.responsabilidadeFrete !== undefined && data.responsabilidadeFrete !== venda.responsabilidadeFrete;
+      const custoFreteTransportador = responsabilidadeFrete === ResponsabilidadeFrete.EMPRESA_COBRA_DO_CLIENTE
+        ? (data.custoFreteTransportador !== undefined ? new Prisma.Decimal(data.custoFreteTransportador) : venda.custoFreteTransportador)
+        : null;
+      assertResponsabilidadeFrete(responsabilidadeFrete, freteTotal, custoFreteTransportador === null ? undefined : Number(custoFreteTransportador));
+      const modalidadeVenda = modalidadeDaResponsabilidade(responsabilidadeFrete) ?? data.modalidadeVenda ?? venda.modalidadeVenda;
+      const modalidadeAlterada = modalidadeVenda !== venda.modalidadeVenda || conversaoFrete;
       if (modalidadeAlterada && data.confirmacaoComercial !== ConfirmacaoComercial.RECALCULAR &&
         data.confirmacaoComercial !== ConfirmacaoComercial.NEGOCIAR) {
         throw new ConflictException('Alterar a modalidade da venda muda o total: confirme com RECALCULAR ou NEGOCIAR.');
@@ -1277,7 +1292,7 @@ export class VendasService {
       const icmsAlterado = data.icmsOutros !== undefined && !new Prisma.Decimal(data.icmsOutros).eq(venda.icmsOutros ?? 0);
       const aplicaIcms = venda.icmsNoCalculo || icmsAlterado;
       const icmsVenda = new Prisma.Decimal(aplicaIcms ? data.icmsOutros ?? venda.icmsOutros ?? 0 : 0);
-      const valorTotal = preserveCommercial ? venda.valorTotal : totalDaVenda(modalidadeVenda, valorMelancia, freteTotal, icmsVenda);
+      const valorTotal = preserveCommercial ? venda.valorTotal : totalDaVenda(modalidadeVenda, valorMelancia, freteTotal, icmsVenda, responsabilidadeFrete);
       assertDerivedValue(data.valorTotal, valorTotal, 'Valor total', true);
       const valorMuda = !preserveCommercial && !valorTotal.eq(transacao.valor);
       if (valorMuda && new Prisma.Decimal(transacao.valorBaixado ?? 0).gt(0))
@@ -1372,9 +1387,13 @@ export class VendasService {
 
             destino: data.destino ?? venda.destino,
 
-            tipoFrete: data.tipoFrete ?? venda.tipoFrete,
+            tipoFrete: conversaoFrete || data.responsabilidadeFrete !== undefined ? tipoFreteDaResponsabilidade(responsabilidadeFrete) ?? data.tipoFrete ?? venda.tipoFrete : data.tipoFrete ?? venda.tipoFrete,
 
             modalidadeVenda,
+
+            responsabilidadeFrete,
+
+            custoFreteTransportador,
 
             placa: data.placa?.trim().toUpperCase() ?? venda.placa,
 

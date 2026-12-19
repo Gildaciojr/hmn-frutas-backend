@@ -12,8 +12,7 @@ import {
   StatusCompra,
   StatusFinanceiro,
   StatusVenda,
-  TipoTransacao,
-} from '@prisma/client';
+  TipoTransacao, ResponsabilidadeFrete } from '@prisma/client';
 
 import {
   assertFinancialConsistency,
@@ -224,6 +223,18 @@ export class FinanceiroService {
 
     const totalFretesVenda = Number(vendasAgg._sum.freteTotal ?? 0);
 
+    // Custo previsto do frete assumido pela HMN (previsão, não pagamento): nada vira saída de caixa por si só.
+    const custoEmpresaPaga = await tx.venda.aggregate({
+      where: { status: { not: StatusVenda.CANCELADA }, responsabilidadeFrete: ResponsabilidadeFrete.EMPRESA_PAGA },
+      _sum: { freteTotal: true },
+    });
+    const custoEmpresaCobra = await tx.venda.aggregate({
+      where: { status: { not: StatusVenda.CANCELADA }, responsabilidadeFrete: ResponsabilidadeFrete.EMPRESA_COBRA_DO_CLIENTE },
+      _sum: { custoFreteTransportador: true },
+    });
+    const totalFreteCustoPrevisto =
+      Number(custoEmpresaPaga._sum.freteTotal ?? 0) + Number(custoEmpresaCobra._sum.custoFreteTransportador ?? 0);
+
     ////////////////////////////////////////////////////////////
     // RESPONSE
     ////////////////////////////////////////////////////////////
@@ -267,6 +278,7 @@ export class FinanceiroService {
       totalVendido,
 
       totalFretesVenda,
+      totalFreteCustoPrevisto,
 
       //////////////////////////////////////////////////////////
       // ESTOQUE REAL

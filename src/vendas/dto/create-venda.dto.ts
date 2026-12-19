@@ -15,6 +15,7 @@ import {
   ModeloCaminhao,
   StatusPagamento,
   TipoFreteVenda,
+  ResponsabilidadeFrete,
   ModalidadeVenda,
 } from '@prisma/client';
 import { ConfirmacaoComercial } from '../../common/utils/commercial-confirmation';
@@ -97,6 +98,17 @@ export class CreateVendaDto {
   @IsOptional()
   @IsEnum(TipoFreteVenda)
   tipoFrete?: TipoFreteVenda;
+
+  /** Quem assume o frete. Ausente na criação = SEM_FRETE; ausente na edição preserva o persistido. */
+  @IsOptional()
+  @IsEnum(ResponsabilidadeFrete)
+  responsabilidadeFrete?: ResponsabilidadeFrete;
+
+  /** Custo efetivo do transportador (só para EMPRESA_COBRA_DO_CLIENTE). */
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  custoFreteTransportador?: number;
 
   /** Modalidade comercial; ausente = VENDA_COLOCADA na criação e preserva o persistido na edição. */
   @IsOptional()

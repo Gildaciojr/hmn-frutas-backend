@@ -58,6 +58,14 @@ enum QualidadeFrutaCompra {
 // VENDAS / ROMANEIO
 //////////////////////////////////////////////////
 
+// Quem assume o frete (06IJ.13). Nulo = venda anterior, calculada pela regra legada da modalidade.
+enum ResponsabilidadeFrete {
+  SEM_FRETE
+  CLIENTE_PAGA_TRANSPORTADOR
+  EMPRESA_PAGA
+  EMPRESA_COBRA_DO_CLIENTE
+}
+
 enum TipoFreteVenda {
   CIF
   FOB
@@ -485,6 +493,11 @@ model Venda {
   tipoFrete TipoFreteVenda?
 
   modalidadeVenda ModalidadeVenda @default(VENDA_COLOCADA)
+
+  responsabilidadeFrete ResponsabilidadeFrete?
+
+  // Custo efetivo do transportador quando a empresa cobra o frete do cliente (pode diferir do valor cobrado).
+  custoFreteTransportador Decimal? @db.Decimal(12, 2)
 
   //////////////////////////////////////////////////
   // CAMINHÃO
