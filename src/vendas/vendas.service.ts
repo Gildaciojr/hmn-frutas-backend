@@ -112,10 +112,22 @@ export class VendasService {
       };
       where.OR = [{ cliente: { nome } }, { clienteNomeSnapshot: nome }];
     }
-    for (const field of ['placa', 'numeroPedido', 'numeroRomaneio'] as const) {
+    for (const field of ['placa', 'numeroPedido'] as const) {
       const value = filters[field]?.trim();
       if (value)
         where[field] = { contains: value, mode: Prisma.QueryMode.insensitive };
+    }
+    // O romaneio visível é a folha da carga de origem; o número interno continua pesquisável.
+    const romaneioBusca = filters.numeroRomaneio?.trim();
+    if (romaneioBusca) {
+      const contem = {
+        contains: romaneioBusca,
+        mode: Prisma.QueryMode.insensitive,
+      };
+      where.AND = [
+        ...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []),
+        { OR: [{ numeroRomaneio: contem }, { compraOrigemNumeroFolha: contem }] },
+      ];
     }
     if (filters.statusPagamento)
       where.statusPagamento = filters.statusPagamento;
@@ -139,6 +151,7 @@ export class VendasService {
               dataVenda: true,
               numeroPedido: true,
               numeroRomaneio: true,
+              compraOrigemNumeroFolha: true,
               placa: true,
               pesoLiquido: true,
               valorPorKg: true,

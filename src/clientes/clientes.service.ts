@@ -1,3 +1,4 @@
+import { romaneioVisivel } from '../common/utils/referencia-documental';
 import { requireAuditReason } from '../gestao/audit-context';
 import { cadastroWhere } from '../gestao/gestao.dto';
 import { serializableTransaction } from '../financeiro/financial-state';
@@ -580,7 +581,7 @@ export class ClientesService {
         id: venda.id,
         dataVenda: venda.dataVenda,
         numeroPedido: venda.numeroPedido,
-        numeroRomaneio: venda.numeroRomaneio,
+        numeroRomaneio: romaneioVisivel(venda),
         placa: venda.placa,
         pesoLiquido: venda.pesoLiquido,
         valorPorKg: Number(venda.valorPorKg),

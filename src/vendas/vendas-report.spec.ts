@@ -83,7 +83,14 @@ describe('VendasService.search analytical report', () => {
       clienteId: 'client-id',
       placa: { contains: 'ABC', mode: 'insensitive' },
       numeroPedido: { contains: '12', mode: 'insensitive' },
-      numeroRomaneio: { contains: '34', mode: 'insensitive' },
+      AND: [
+        {
+          OR: [
+            { numeroRomaneio: { contains: '34', mode: 'insensitive' } },
+            { compraOrigemNumeroFolha: { contains: '34', mode: 'insensitive' } },
+          ],
+        },
+      ],
       status: 'ENTREGUE',
       statusPagamento: 'PARCIAL',
       dataVenda: {

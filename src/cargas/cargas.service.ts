@@ -251,6 +251,7 @@ export class CargasService {
             cliente: { select: { id: true, nome: true } },
             numeroPedido: true,
             numeroRomaneio: true,
+            compraOrigemNumeroFolha: true,
             dataVenda: true,
             pesoBruto: true,
             pesoDesconto: true,

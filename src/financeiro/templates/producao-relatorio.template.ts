@@ -1,3 +1,4 @@
+import { romaneioVisivel } from '../../common/utils/referencia-documental';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -73,6 +74,7 @@ interface RelatorioProducaoVenda {
   id: string;
   numeroPedido?: string | null;
   numeroRomaneio?: string | null;
+  compraOrigemNumeroFolha?: string | null;
   dataVenda: Date | string;
   placa?: string | null;
   clienteNomeSnapshot?: string | null;
@@ -714,7 +716,7 @@ function buildProducaoRelatorioTemplate(
                   tableCell(formatDate(venda.dataVenda), 'center'),
 
                   tableCell(
-                    venda.numeroRomaneio ?? venda.numeroPedido ?? '-',
+                    romaneioVisivel(venda) ?? venda.numeroPedido ?? '-',
                     'center',
                   ),
 

@@ -1,3 +1,4 @@
+import { documentoInternoDaVenda, romaneioVisivel } from '../../common/utils/referencia-documental';
 import type { TDocumentDefinitions } from 'pdfmake/interfaces';
 
 import {
@@ -169,8 +170,10 @@ export function buildVendaRomaneioTemplate(
   dados: VendaRomaneioData,
 ): TDocumentDefinitions {
   const { empresa, venda } = dados;
-  const referencia = venda.numeroRomaneio?.trim()
-    ? `Romaneio ${venda.numeroRomaneio.trim()}`
+  const romaneioExibido = romaneioVisivel(venda);
+  const documentoInterno = documentoInternoDaVenda(venda);
+  const referencia = romaneioExibido
+    ? `Romaneio ${romaneioExibido}`
     : venda.numeroPedido?.trim()
       ? `Pedido ${venda.numeroPedido.trim()}`
       : 'Venda sem número';
@@ -184,9 +187,12 @@ export function buildVendaRomaneioTemplate(
     (valor ?? '').trim().replace(/^0+/, '');
   const pedidoDistinto =
     Boolean(venda.numeroPedido?.trim()) &&
-    (!venda.numeroRomaneio?.trim() ||
+    (!romaneioExibido ||
       normalizarNumero(venda.numeroPedido) !==
-        normalizarNumero(venda.numeroRomaneio));
+        normalizarNumero(romaneioExibido)) &&
+    (!documentoInterno ||
+      normalizarNumero(venda.numeroPedido) !==
+        normalizarNumero(documentoInterno));
   const maisFrete = venda.modalidadeVenda === 'VENDA_MAIS_FRETE';
   // Adiantamento (campo ICMS/outros): "Adiantamento" quando o total persistido o deduz de fato;
   // caso contrário é apenas informado (ex.: MANTER o valor negociado) e a condição é explícita.
@@ -216,6 +222,7 @@ export function buildVendaRomaneioTemplate(
         ],
         // O número principal já é o romaneio: o pedido só aparece se for outro identificador.
         ['Pedido', pedidoDistinto ? venda.numeroPedido : null],
+        ['Documento da venda', documentoInterno],
         ['Telefone', venda.telefone],
         ['Produto', venda.produto],
         ['Qualidade', venda.qualidade],
