@@ -88,6 +88,7 @@ export class DespesasOperacionaisService {
 
   findAll() {
     return this.prisma.despesaOperacional.findMany({
+      where: { OR: [{ transacaoId: null }, { transacao: { statusFinanceiro: { not: StatusFinanceiro.CANCELADO } } }] },
       include: {
         transacao: true,
       },
@@ -105,6 +106,8 @@ export class DespesasOperacionaisService {
   search(filters: SearchDespesaOperacionalDto) {
     return this.prisma.despesaOperacional.findMany({
       where: {
+        // Pagamentos de frete cancelados deixam de compor as despesas vigentes.
+        ...(({ OR: [{ transacaoId: null }, { transacao: { statusFinanceiro: { not: StatusFinanceiro.CANCELADO } } }] }) as Prisma.DespesaOperacionalWhereInput),
         //////////////////////////////////////////////////////
         // ATIVIDADE
         //////////////////////////////////////////////////////
@@ -188,7 +191,7 @@ export class DespesasOperacionaisService {
   ////////////////////////////////////////////////////////////
 
   async resumo() {
-    const despesas = await this.prisma.despesaOperacional.findMany();
+    const despesas = await this.prisma.despesaOperacional.findMany({ where: { OR: [{ transacaoId: null }, { transacao: { statusFinanceiro: { not: StatusFinanceiro.CANCELADO } } }] } });
 
     const total = despesas.reduce((acc, despesa) => {
       return acc + Number(despesa.valor);

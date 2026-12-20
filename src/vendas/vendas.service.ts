@@ -5,7 +5,7 @@ import { DuplicateDocumentRejection } from '../common/utils/intention-rejection'
 import { DocumentKind, reserveDocumentNumber } from '../common/utils/document-number';
 import type { VersaoEsperadaDto } from '../common/dto/versao-esperada.dto';
 import { createWithIntention, type CreationIntent } from '../common/utils/operational-intention';
-import { ModalidadeVenda, ResponsabilidadeFrete, TipoIntencaoOperacional } from '@prisma/client';
+import { FinalidadeDespesa, ModalidadeVenda, ResponsabilidadeFrete, TipoIntencaoOperacional } from '@prisma/client';
 import { assertResponsabilidadeFrete, modalidadeDaResponsabilidade, tipoFreteDaResponsabilidade, totalDaVenda } from './venda-modalidade';
 import { RetornoEstoque, SaldoFinanceiro } from '../common/dto/decisao-gestao.dto';
 import { assertAdminActor, baixarSaldoTitulo, somaPagamentos } from '../common/utils/gestao-saldo';
@@ -1267,6 +1267,14 @@ export class VendasService {
         ? (data.custoFreteTransportador !== undefined ? new Prisma.Decimal(data.custoFreteTransportador) : venda.custoFreteTransportador)
         : null;
       assertResponsabilidadeFrete(responsabilidadeFrete, freteTotal, custoFreteTransportador === null ? undefined : Number(custoFreteTransportador));
+      if (conversaoFrete && responsabilidadeFrete !== ResponsabilidadeFrete.EMPRESA_PAGA && responsabilidadeFrete !== ResponsabilidadeFrete.EMPRESA_COBRA_DO_CLIENTE) {
+        const pagoTransportador = await tx.despesaOperacional.aggregate({
+          where: { vendaId: venda.id, finalidade: FinalidadeDespesa.FRETE_VENDA, transacao: { statusFinanceiro: { not: StatusFinanceiro.CANCELADO } } },
+          _count: true,
+        });
+        if (pagoTransportador._count > 0)
+          throw new ConflictException({ code: 'FRETE_COM_PAGAMENTOS', message: 'Há pagamentos ao transportador vinculados a esta venda. Cancele esses pagamentos antes de mudar a responsabilidade pelo frete.' });
+      }
       const modalidadeVenda = modalidadeDaResponsabilidade(responsabilidadeFrete) ?? data.modalidadeVenda ?? venda.modalidadeVenda;
       const modalidadeAlterada = modalidadeVenda !== venda.modalidadeVenda || conversaoFrete;
       if (modalidadeAlterada && data.confirmacaoComercial !== ConfirmacaoComercial.RECALCULAR &&

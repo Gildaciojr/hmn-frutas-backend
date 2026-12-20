@@ -12,7 +12,7 @@ import {
   StatusCompra,
   StatusFinanceiro,
   StatusVenda,
-  TipoTransacao, ResponsabilidadeFrete } from '@prisma/client';
+  TipoTransacao, ResponsabilidadeFrete, FinalidadeDespesa } from '@prisma/client';
 
 import {
   assertFinancialConsistency,
@@ -232,6 +232,15 @@ export class FinanceiroService {
       where: { status: { not: StatusVenda.CANCELADA }, responsabilidadeFrete: ResponsabilidadeFrete.EMPRESA_COBRA_DO_CLIENTE },
       _sum: { custoFreteTransportador: true },
     });
+    // Subconjunto das despesas operacionais (não é somado de novo): pagamentos de frete vigentes, não cancelados.
+    const fretePagoAgg = await tx.transacao.aggregate({
+      where: {
+        statusFinanceiro: { not: StatusFinanceiro.CANCELADO },
+        despesasOperacionais: { some: { finalidade: FinalidadeDespesa.FRETE_VENDA } },
+      },
+      _sum: { valorPago: true },
+    });
+    const totalFreteCustoPago = Number(fretePagoAgg._sum.valorPago ?? 0);
     const totalFreteCustoPrevisto =
       Number(custoEmpresaPaga._sum.freteTotal ?? 0) + Number(custoEmpresaCobra._sum.custoFreteTransportador ?? 0);
 
@@ -279,6 +288,8 @@ export class FinanceiroService {
 
       totalFretesVenda,
       totalFreteCustoPrevisto,
+      totalFreteCustoPago,
+      totalFreteCustoPendente: Math.max(totalFreteCustoPrevisto - totalFreteCustoPago, 0),
 
       //////////////////////////////////////////////////////////
       // ESTOQUE REAL

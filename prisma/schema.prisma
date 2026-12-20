@@ -66,6 +66,11 @@ enum ResponsabilidadeFrete {
   EMPRESA_COBRA_DO_CLIENTE
 }
 
+// Finalidade de uma despesa operacional vinculada a uma venda (06IJ.13). Nulo = despesa comum.
+enum FinalidadeDespesa {
+  FRETE_VENDA
+}
+
 enum TipoFreteVenda {
   CIF
   FOB
@@ -495,6 +500,8 @@ model Venda {
   modalidadeVenda ModalidadeVenda @default(VENDA_COLOCADA)
 
   responsabilidadeFrete ResponsabilidadeFrete?
+
+  despesasFrete DespesaOperacional[] @relation("DespesaFreteVenda")
 
   // Custo efetivo do transportador quando a empresa cobra o frete do cliente (pode diferir do valor cobrado).
   custoFreteTransportador Decimal? @db.Decimal(12, 2)
@@ -1135,6 +1142,16 @@ model DespesaOperacional {
   transacao Transacao? @relation(fields: [transacaoId], references: [id], onDelete: SetNull)
 
   //////////////////////////////////////////////////
+  // VÍNCULO COM VENDA (pagamento do transportador)
+  //////////////////////////////////////////////////
+
+  vendaId String?
+
+  venda Venda? @relation("DespesaFreteVenda", fields: [vendaId], references: [id], onDelete: Restrict)
+
+  finalidade FinalidadeDespesa?
+
+  //////////////////////////////////////////////////
   // CONTROLE
   //////////////////////////////////////////////////
 
@@ -1146,6 +1163,7 @@ model DespesaOperacional {
   // ÍNDICES
   //////////////////////////////////////////////////
 
+  @@index([vendaId, finalidade])
   @@index([data])
   @@index([atividade])
   @@index([transacaoId])

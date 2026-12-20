@@ -3,7 +3,7 @@ import { stockBalance, lossWeight, physicalNumber } from '../common/utils/stock-
 import { getBusinessTodayYmd, getOperationalDateRange } from '../common/utils/report-period';
 import { Injectable } from '@nestjs/common';
 
-import { StatusVenda, TipoTransacao } from '@prisma/client';
+import { StatusFinanceiro, StatusVenda, TipoTransacao } from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -189,7 +189,9 @@ export class DashboardService {
     ////////////////////////////////////////////////////////////
 
     const despesasOperacionais =
-      await this.prisma.despesaOperacional.findMany();
+      await this.prisma.despesaOperacional.findMany({
+        where: { OR: [{ transacaoId: null }, { transacao: { statusFinanceiro: { not: StatusFinanceiro.CANCELADO } } }] },
+      });
 
     ////////////////////////////////////////////////////////////
     // ÚLTIMAS
@@ -691,7 +693,7 @@ export class DashboardService {
             },
           }),
 
-          this.prisma.despesaOperacional.findMany(),
+          this.prisma.despesaOperacional.findMany({ where: { OR: [{ transacaoId: null }, { transacao: { statusFinanceiro: { not: StatusFinanceiro.CANCELADO } } }] } }),
 
           this.prisma.transacao.findMany({
             where: { substituidaPorAcordoId: { not: null } },
