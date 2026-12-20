@@ -132,7 +132,11 @@ export class FreteTransportadorService {
       ResponsabilidadeFrete.EMPRESA_COBRA_DO_CLIENTE
         ? dec(venda.freteTotal)
         : dec(0);
-    const pendente = Prisma.Decimal.max(custoPrevisto.minus(pago), 0);
+    const saldoAberto = Prisma.Decimal.max(custoPrevisto.minus(pago), 0);
+    // Venda cancelada não aceita novo pagamento: a obrigação é preservada e exibida como bloqueada, nunca como saldo normalmente pagável.
+    const vendaCancelada = venda.status === StatusVenda.CANCELADA;
+    const pendente = vendaCancelada ? dec(0) : saldoAberto;
+    const pendenteBloqueado = vendaCancelada ? saldoAberto : dec(0);
     const excedente = Prisma.Decimal.max(pago.minus(custoPrevisto), 0);
     return {
       vendaId: venda.id,
@@ -147,6 +151,7 @@ export class FreteTransportadorService {
       custoPrevisto,
       pago,
       pendente,
+      pendenteBloqueado,
       excedente,
       resultadoPrevisto: cobrado.minus(custoPrevisto),
       resultadoRealizado: cobrado.minus(pago),
@@ -432,12 +437,22 @@ export class FreteTransportadorService {
     for (const { id } of vendas) {
       const r = await this.resumo(id);
       if (r.statusVenda === StatusVenda.CANCELADA && r.pago.lte(0)) continue;
-      if (filtro.somentePendentes && r.pendente.lte(0) && r.excedente.lte(0))
+      if (
+        filtro.somentePendentes &&
+        r.pendente.lte(0) &&
+        r.excedente.lte(0) &&
+        r.pendenteBloqueado.lte(0)
+      )
         continue;
       linhas.push(r);
     }
     const soma = (
-      campo: 'freteCobrado' | 'custoPrevisto' | 'pago' | 'pendente',
+      campo:
+        | 'freteCobrado'
+        | 'custoPrevisto'
+        | 'pago'
+        | 'pendente'
+        | 'pendenteBloqueado',
     ) => linhas.reduce((a, l) => a.plus(l[campo]), dec(0));
     return {
       totais: {
@@ -445,6 +460,7 @@ export class FreteTransportadorService {
         custoPrevisto: soma('custoPrevisto'),
         pago: soma('pago'),
         pendente: soma('pendente'),
+        pendenteBloqueado: soma('pendenteBloqueado'),
       },
       itens: linhas,
     };

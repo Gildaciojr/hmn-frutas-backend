@@ -241,6 +241,26 @@ export class FinanceiroService {
       _sum: { valorPago: true },
     });
     const totalFreteCustoPago = Number(fretePagoAgg._sum.valorPago ?? 0);
+    // Saldo pendente calculado venda a venda e só depois somado: pagamento de uma venda nunca abate o saldo de outra,
+    // e vendas canceladas não entram (a obrigação delas fica bloqueada no controle da própria venda).
+    const [saldo] = await tx.$queryRaw<{ pendente: Prisma.Decimal | null }[]>(Prisma.sql`
+      SELECT COALESCE(SUM(GREATEST(v.previsto - COALESCE(p.pago, 0), 0)), 0) AS pendente
+      FROM (
+        SELECT id,
+          CASE WHEN "responsabilidadeFrete" = 'EMPRESA_PAGA' THEN COALESCE("freteTotal", 0)
+               ELSE COALESCE("custoFreteTransportador", 0) END AS previsto
+        FROM "Venda"
+        WHERE status <> 'CANCELADA'
+          AND "responsabilidadeFrete" IN ('EMPRESA_PAGA', 'EMPRESA_COBRA_DO_CLIENTE')
+      ) v
+      LEFT JOIN (
+        SELECT d."vendaId", SUM(t."valorPago") AS pago
+        FROM "DespesaOperacional" d
+        JOIN "Transacao" t ON t.id = d."transacaoId"
+        WHERE d.finalidade = 'FRETE_VENDA' AND t."statusFinanceiro" <> 'CANCELADO'
+        GROUP BY d."vendaId"
+      ) p ON p."vendaId" = v.id`);
+    const totalFreteCustoPendente = Number(saldo?.pendente ?? 0);
     const totalFreteCustoPrevisto =
       Number(custoEmpresaPaga._sum.freteTotal ?? 0) + Number(custoEmpresaCobra._sum.custoFreteTransportador ?? 0);
 
@@ -289,7 +309,7 @@ export class FinanceiroService {
       totalFretesVenda,
       totalFreteCustoPrevisto,
       totalFreteCustoPago,
-      totalFreteCustoPendente: Math.max(totalFreteCustoPrevisto - totalFreteCustoPago, 0),
+      totalFreteCustoPendente,
 
       //////////////////////////////////////////////////////////
       // ESTOQUE REAL
