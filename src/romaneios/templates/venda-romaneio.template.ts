@@ -1,3 +1,4 @@
+import { composicaoFrete } from '../../vendas/venda-modalidade';
 import { documentoInternoDaVenda, romaneioVisivel } from '../../common/utils/referencia-documental';
 import type { TDocumentDefinitions } from 'pdfmake/interfaces';
 
@@ -109,6 +110,7 @@ export interface VendaRomaneioData {
 
     tipoFrete?: string | null;
 
+    regraFrete?: number | null;
     responsabilidadeFrete?: ResponsabilidadeFreteDocumento | null;
 
     modalidadeVenda?: 'VENDA_COLOCADA' | 'VENDA_MAIS_FRETE' | null;
@@ -210,11 +212,14 @@ export function buildVendaRomaneioTemplate(
       normalizarNumero(venda.numeroPedido) !==
         normalizarNumero(documentoInterno));
   const responsabilidade = venda.responsabilidadeFrete ?? null;
+  const composicao = composicaoFrete(venda);
   const maisFrete = venda.modalidadeVenda === 'VENDA_MAIS_FRETE';
-  const freteNoTotal = responsabilidade
+  const freteNoTotal = composicao
+    ? false
+    : responsabilidade
     ? responsabilidade === 'EMPRESA_COBRA_DO_CLIENTE'
     : maisFrete;
-  const subtraiFrete = !responsabilidade && !maisFrete;
+  const subtraiFrete = composicao ? !maisFrete : !responsabilidade && !maisFrete;
   // Adiantamento (campo ICMS/outros): "Adiantamento" quando o total persistido o deduz de fato;
   // caso contrário é apenas informado (ex.: MANTER o valor negociado) e a condição é explícita.
   const adiantamento = valorOpcional(venda.icmsOutros);
@@ -270,13 +275,14 @@ export function buildVendaRomaneioTemplate(
         ['Média por fruta', quantidade(venda.mediaFruta, 'kg')],
         ['Preço por kg', dinheiro(venda.precoMelancia ?? venda.valorPorKg)],
         [
-          maisFrete || responsabilidade ? 'Mercadoria' : 'Valor bruto colocado',
+          composicao ? (maisFrete ? 'Mercadoria' : 'Mercadoria com frete') : maisFrete || responsabilidade ? 'Mercadoria' : 'Valor bruto colocado',
           temValor(venda.valorMelancia) ? dinheiro(venda.valorMelancia) : null,
         ],
         [
-          responsabilidade ? ROTULO_FRETE[responsabilidade] : 'Valor do frete',
+          responsabilidade ? ROTULO_FRETE[responsabilidade] : composicao ? 'Frete (pago ao motorista)' : 'Valor do frete',
           temFreteTotal ? dinheiro(frete) : null,
         ],
+        ['Valor da venda', composicao ? dinheiro(composicao.valorVenda) : null],
         [
           adiantamentoAplicado ? 'Adiantamento' : 'Adiantamento informado',
           adiantamento === null
@@ -285,11 +291,11 @@ export function buildVendaRomaneioTemplate(
               ? dinheiro(adiantamento)
               : `${dinheiro(adiantamento)} (não deduzido do total negociado)`,
         ],
-        ['Modalidade de venda', responsabilidade ? null : maisFrete ? 'Venda + frete' : venda.modalidadeVenda ? 'Venda colocada' : null],
-        ['Modalidade frete', temFrete && !responsabilidade ? venda.tipoFrete : null],
+        ['Modalidade de venda', composicao ? composicao.modalidade : responsabilidade ? null : maisFrete ? 'Venda + frete' : venda.modalidadeVenda ? 'Venda colocada' : null],
+        ['Modalidade frete', temFrete && !responsabilidade && !composicao ? venda.tipoFrete : null],
         ['Preço do frete', temPrecoFrete ? dinheiro(precoFrete) : null],
       ],
-      'VALOR TOTAL DA VENDA',
+      composicao ? 'VALOR DEVIDO À HMN' : 'VALOR TOTAL DA VENDA',
       dinheiro(venda.valorTotal),
     ),
     observacoes(venda.observacoes),

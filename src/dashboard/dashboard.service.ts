@@ -1,3 +1,4 @@
+import { composicaoFrete } from '../vendas/venda-modalidade';
 import { Prisma } from '@prisma/client';
 import { stockBalance, lossWeight, physicalNumber } from '../common/utils/stock-transaction';
 import { getBusinessTodayYmd, getOperationalDateRange } from '../common/utils/report-period';
@@ -561,6 +562,8 @@ export class DashboardService {
       valorMelancia: Number(venda.valorMelancia),
 
       freteTotal: Number(venda.freteTotal ?? 0),
+
+      composicao: composicaoFrete(venda),
 
       valorTotal: Number(venda.valorTotal),
 

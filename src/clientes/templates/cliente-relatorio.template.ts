@@ -25,6 +25,7 @@ export interface ClienteRelatorioData {
     pesoLiquido: number;
     valorPorKg: number;
     valorTotal: number;
+    composicao?: { modalidade: string; valorVenda: number; frete: number } | null;
     status: string;
     statusPagamento: string;
   }[];
@@ -168,17 +169,30 @@ export function buildClienteRelatorioTemplate(
         fontSize: 11,
         color: '#166534',
       },
-      table(
-        ['Data', 'Pedido / romaneio', 'Placa', 'Kg líquido', 'Valor total'],
-        [60, '*', 57, 60, 80],
-        data.operacoes.map((venda) => [
-          civil(venda.dataVenda),
-          `${venda.numeroPedido || '-'} / ${venda.numeroRomaneio || '-'}`,
-          venda.placa || '-',
-          venda.pesoLiquido.toLocaleString('pt-BR'),
-          money(venda.valorTotal),
-        ]),
-      ),
+      data.operacoes.some((venda) => venda.composicao)
+        ? table(
+            ['Data', 'Pedido / romaneio', 'Modalidade', 'Valor da venda', 'Frete (motorista)', 'Devido à HMN'],
+            [52, '*', 52, 70, 62, 70],
+            data.operacoes.map((venda) => [
+              civil(venda.dataVenda),
+              `${venda.numeroPedido || '-'} / ${venda.numeroRomaneio || '-'}`,
+              venda.composicao?.modalidade ?? '-',
+              venda.composicao ? money(venda.composicao.valorVenda) : '-',
+              venda.composicao ? money(venda.composicao.frete) : '-',
+              money(venda.valorTotal),
+            ]),
+          )
+        : table(
+            ['Data', 'Pedido / romaneio', 'Placa', 'Kg líquido', 'Valor total'],
+            [60, '*', 57, 60, 80],
+            data.operacoes.map((venda) => [
+              civil(venda.dataVenda),
+              `${venda.numeroPedido || '-'} / ${venda.numeroRomaneio || '-'}`,
+              venda.placa || '-',
+              venda.pesoLiquido.toLocaleString('pt-BR'),
+              money(venda.valorTotal),
+            ]),
+          ),
       {
         text: 'FINANCEIRO - TÍTULOS DE ENTRADA',
         headlineLevel: 1,

@@ -1,3 +1,4 @@
+import { composicaoFrete } from '../vendas/venda-modalidade';
 import { romaneioVisivel } from '../common/utils/referencia-documental';
 import { requireAuditReason } from '../gestao/audit-context';
 import { cadastroWhere } from '../gestao/gestao.dto';
@@ -586,6 +587,7 @@ export class ClientesService {
         pesoLiquido: venda.pesoLiquido,
         valorPorKg: Number(venda.valorPorKg),
         valorTotal: Number(venda.valorTotal),
+        composicao: composicaoFrete(venda),
         status: venda.status,
         statusPagamento: venda.statusPagamento,
       })),

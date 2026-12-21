@@ -6,6 +6,44 @@ import {
   TipoFreteVenda,
 } from '@prisma/client';
 
+/** Marca das vendas sob a regra confirmada na 06IJ.14: o frete é pago pelo cliente direto ao motorista. */
+export const REGRA_FRETE_ATUAL = 2;
+
+/**
+ * Composição exibível das vendas da regra atual. O título (`valorTotal`) é sempre o valor devido à HMN:
+ * - Colocado: valor da venda = mercadoria (frete embutido); devido = mercadoria − frete.
+ * - + Frete:  valor da venda = mercadoria + frete; devido = mercadoria.
+ * O frete abatido nunca é recebimento, despesa nem movimento de caixa.
+ */
+export function composicaoFrete(venda: {
+  regraFrete?: number | null;
+  modalidadeVenda?: ModalidadeVenda | string | null;
+  valorMelancia?: unknown;
+  freteTotal?: unknown;
+}): { modalidade: 'Colocado' | '+ Frete'; valorVenda: number; frete: number } | null {
+  if (venda.regraFrete !== REGRA_FRETE_ATUAL) return null;
+  const maisFrete = venda.modalidadeVenda === ModalidadeVenda.VENDA_MAIS_FRETE;
+  const frete = new Prisma.Decimal(Number(venda.freteTotal ?? 0));
+  const mercadoria = new Prisma.Decimal(Number(venda.valorMelancia ?? 0));
+  return {
+    modalidade: maisFrete ? '+ Frete' : 'Colocado',
+    valorVenda: (maisFrete ? mercadoria.add(frete) : mercadoria).toNumber(),
+    frete: frete.toNumber(),
+  };
+}
+
+export function assertFreteNaRegraAtual(
+  modalidade: ModalidadeVenda,
+  mercadoria: Prisma.Decimal.Value,
+  frete: Prisma.Decimal.Value,
+): void {
+  const valor = new Prisma.Decimal(frete);
+  if (valor.lt(0)) throw new BadRequestException('Frete inválido');
+  if (modalidade === ModalidadeVenda.VENDA_COLOCADA && valor.gt(0) && valor.gte(mercadoria)) {
+    throw new BadRequestException('No Colocado o frete já está dentro do preço: ele precisa ser menor que o valor da venda.');
+  }
+}
+
 /**
  * Único ponto de composição do total comercial da venda.
  * - VENDA_COLOCADA:   mercadoria − frete − adiantamento (frete embutido no preço).
@@ -19,9 +57,14 @@ export function totalDaVenda(
   frete: Prisma.Decimal.Value,
   adiantamento: Prisma.Decimal.Value,
   responsabilidade?: ResponsabilidadeFrete | null,
+  regraFrete?: number | null,
 ): Prisma.Decimal {
   const base = new Prisma.Decimal(mercadoria);
   const f = new Prisma.Decimal(frete);
+  if (regraFrete === REGRA_FRETE_ATUAL) {
+    const devido = modalidade === ModalidadeVenda.VENDA_MAIS_FRETE ? base : base.sub(f);
+    return devido.sub(new Prisma.Decimal(adiantamento));
+  }
   if (responsabilidade) {
     // Regra nova: só "empresa cobra do cliente" altera o título; as demais usam apenas a mercadoria.
     const comResponsabilidade =

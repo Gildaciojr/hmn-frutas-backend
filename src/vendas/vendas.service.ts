@@ -6,7 +6,7 @@ import { DocumentKind, reserveDocumentNumber } from '../common/utils/document-nu
 import type { VersaoEsperadaDto } from '../common/dto/versao-esperada.dto';
 import { createWithIntention, type CreationIntent } from '../common/utils/operational-intention';
 import { FinalidadeDespesa, ModalidadeVenda, ResponsabilidadeFrete, TipoIntencaoOperacional } from '@prisma/client';
-import { assertResponsabilidadeFrete, modalidadeDaResponsabilidade, tipoFreteDaResponsabilidade, totalDaVenda } from './venda-modalidade';
+import { assertFreteNaRegraAtual, assertResponsabilidadeFrete, REGRA_FRETE_ATUAL, modalidadeDaResponsabilidade, tipoFreteDaResponsabilidade, totalDaVenda } from './venda-modalidade';
 import { RetornoEstoque, SaldoFinanceiro } from '../common/dto/decisao-gestao.dto';
 import { assertAdminActor, baixarSaldoTitulo, somaPagamentos } from '../common/utils/gestao-saldo';
 import { assertExpectedVersion, type HttpMutationContext } from '../common/utils/operational-version';
@@ -384,7 +384,10 @@ export class VendasService {
       const responsabilidadeFrete = data.responsabilidadeFrete ?? null;
       assertResponsabilidadeFrete(responsabilidadeFrete, freteTotal, data.custoFreteTransportador);
       const modalidadeVenda = modalidadeDaResponsabilidade(responsabilidadeFrete) ?? data.modalidadeVenda ?? ModalidadeVenda.VENDA_COLOCADA;
-      const valorTotal = totalDaVenda(modalidadeVenda, valorMelancia, freteTotal, icmsVenda, responsabilidadeFrete);
+      // Venda nova: regra 06IJ.14. O contrato anterior (responsabilidade enviada por tela ainda não recarregada) mantém a regra com que foi exibido.
+      const regraFrete = responsabilidadeFrete ? null : REGRA_FRETE_ATUAL;
+      if (regraFrete) assertFreteNaRegraAtual(modalidadeVenda, valorMelancia, freteTotal);
+      const valorTotal = totalDaVenda(modalidadeVenda, valorMelancia, freteTotal, icmsVenda, responsabilidadeFrete, regraFrete);
       assertPrice(precoMelancia);
       assertMoney(valorMelancia, 'Valor da melancia', true);
       assertMoney(freteTotal, 'Frete');
@@ -548,7 +551,9 @@ export class VendasService {
 
             destino: data.destino,
 
-            tipoFrete: tipoFreteDaResponsabilidade(responsabilidadeFrete) ?? data.tipoFrete,
+            tipoFrete: regraFrete ? null : (tipoFreteDaResponsabilidade(responsabilidadeFrete) ?? data.tipoFrete),
+
+            regraFrete,
 
             modalidadeVenda,
 
@@ -1261,6 +1266,8 @@ export class VendasService {
       }
 
       // Omitir a modalidade preserva a persistida; mudar exige confirmação que recompõe o total.
+      if (venda.regraFrete === REGRA_FRETE_ATUAL && (data.responsabilidadeFrete !== undefined || data.custoFreteTransportador !== undefined))
+        throw new BadRequestException('Esta venda usa apenas Colocado ou + Frete. Atualize a página e tente novamente.');
       const responsabilidadeFrete = data.responsabilidadeFrete ?? venda.responsabilidadeFrete;
       const conversaoFrete = data.responsabilidadeFrete !== undefined && data.responsabilidadeFrete !== venda.responsabilidadeFrete;
       const custoFreteTransportador = responsabilidadeFrete === ResponsabilidadeFrete.EMPRESA_COBRA_DO_CLIENTE
@@ -1300,8 +1307,9 @@ export class VendasService {
       const icmsAlterado = data.icmsOutros !== undefined && !new Prisma.Decimal(data.icmsOutros).eq(venda.icmsOutros ?? 0);
       const aplicaIcms = venda.icmsNoCalculo || icmsAlterado;
       const icmsVenda = new Prisma.Decimal(aplicaIcms ? data.icmsOutros ?? venda.icmsOutros ?? 0 : 0);
-      const valorTotal = preserveCommercial ? venda.valorTotal : totalDaVenda(modalidadeVenda, valorMelancia, freteTotal, icmsVenda, responsabilidadeFrete);
+      const valorTotal = preserveCommercial ? venda.valorTotal : totalDaVenda(modalidadeVenda, valorMelancia, freteTotal, icmsVenda, responsabilidadeFrete, venda.regraFrete);
       assertDerivedValue(data.valorTotal, valorTotal, 'Valor total', true);
+      if (venda.regraFrete === REGRA_FRETE_ATUAL && !preserveCommercial) assertFreteNaRegraAtual(modalidadeVenda, valorMelancia, freteTotal);
       const valorMuda = !preserveCommercial && !valorTotal.eq(transacao.valor);
       if (valorMuda && new Prisma.Decimal(transacao.valorBaixado ?? 0).gt(0))
         throw new ConflictException('O saldo desta venda já foi encerrado. Alterar o valor exige reabertura formal, que ainda não está habilitada.');
@@ -1395,7 +1403,7 @@ export class VendasService {
 
             destino: data.destino ?? venda.destino,
 
-            tipoFrete: conversaoFrete || data.responsabilidadeFrete !== undefined ? tipoFreteDaResponsabilidade(responsabilidadeFrete) ?? data.tipoFrete ?? venda.tipoFrete : data.tipoFrete ?? venda.tipoFrete,
+            tipoFrete: venda.regraFrete === REGRA_FRETE_ATUAL ? null : conversaoFrete || data.responsabilidadeFrete !== undefined ? tipoFreteDaResponsabilidade(responsabilidadeFrete) ?? data.tipoFrete ?? venda.tipoFrete : data.tipoFrete ?? venda.tipoFrete,
 
             modalidadeVenda,
 

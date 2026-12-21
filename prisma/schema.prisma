@@ -504,6 +504,8 @@ model Venda {
   despesasFrete DespesaOperacional[] @relation("DespesaFreteVenda")
 
   // Custo efetivo do transportador quando a empresa cobra o frete do cliente (pode diferir do valor cobrado).
+  /// 2 = regra de frete 06IJ.14; NULL = regras anteriores.
+  regraFrete              Int?
   custoFreteTransportador Decimal? @db.Decimal(12, 2)
 
   //////////////////////////////////////////////////
