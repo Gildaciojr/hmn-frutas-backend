@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import {
   ModalidadeVenda,
   Prisma,
@@ -131,4 +131,18 @@ export function assertResponsabilidadeFrete(
       'O custo do transportador só existe quando a empresa cobra o frete do cliente.',
     );
   }
+}
+
+/**
+ * Tela anterior à 06IJ.14 tentando criar venda pelas quatro opções antigas.
+ * Não vira rejeição no registro de intenções (o banco só aceita dois códigos).
+ */
+export function telaDesatualizada(): ConflictException {
+  return new ConflictException({
+    code: 'TELA_DESATUALIZADA',
+    message:
+      'Esta tela está desatualizada e usa as opções antigas de frete. Atualize a página e registre novamente usando Colocado ou + Frete. Nada foi gravado.',
+    error: 'Conflict',
+    statusCode: 409,
+  });
 }

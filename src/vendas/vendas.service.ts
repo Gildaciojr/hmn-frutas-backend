@@ -6,7 +6,7 @@ import { DocumentKind, reserveDocumentNumber } from '../common/utils/document-nu
 import type { VersaoEsperadaDto } from '../common/dto/versao-esperada.dto';
 import { createWithIntention, type CreationIntent } from '../common/utils/operational-intention';
 import { FinalidadeDespesa, ModalidadeVenda, ResponsabilidadeFrete, TipoIntencaoOperacional } from '@prisma/client';
-import { assertFreteNaRegraAtual, assertResponsabilidadeFrete, REGRA_FRETE_ATUAL, modalidadeDaResponsabilidade, tipoFreteDaResponsabilidade, totalDaVenda } from './venda-modalidade';
+import { telaDesatualizada, assertFreteNaRegraAtual, assertResponsabilidadeFrete, REGRA_FRETE_ATUAL, modalidadeDaResponsabilidade, tipoFreteDaResponsabilidade, totalDaVenda } from './venda-modalidade';
 import { RetornoEstoque, SaldoFinanceiro } from '../common/dto/decisao-gestao.dto';
 import { assertAdminActor, baixarSaldoTitulo, somaPagamentos } from '../common/utils/gestao-saldo';
 import { assertExpectedVersion, type HttpMutationContext } from '../common/utils/operational-version';
@@ -245,6 +245,11 @@ export class VendasService {
     data: CreateVendaDto,
     usuario: { id: string; nome: string },
   ): Promise<Venda> {
+      // Só execuções novas passam por aqui: a repetição de uma operação já confirmada é respondida antes, pelo registro da intenção.
+      if (data.responsabilidadeFrete !== undefined || data.custoFreteTransportador !== undefined) {
+        throw telaDesatualizada();
+      }
+
       ////////////////////////////////////////////////////////
       // CLIENTE
       ////////////////////////////////////////////////////////
@@ -381,13 +386,9 @@ export class VendasService {
       // Frete e ICMS/outros informados nesta venda são descontados do total a receber.
       // O ICMS da compra de origem não é herdado: já foi descontado na própria compra.
       const icmsVenda = new Prisma.Decimal(data.icmsOutros ?? 0);
-      const responsabilidadeFrete = data.responsabilidadeFrete ?? null;
-      assertResponsabilidadeFrete(responsabilidadeFrete, freteTotal, data.custoFreteTransportador);
-      const modalidadeVenda = modalidadeDaResponsabilidade(responsabilidadeFrete) ?? data.modalidadeVenda ?? ModalidadeVenda.VENDA_COLOCADA;
-      // Venda nova: regra 06IJ.14. O contrato anterior (responsabilidade enviada por tela ainda não recarregada) mantém a regra com que foi exibido.
-      const regraFrete = responsabilidadeFrete ? null : REGRA_FRETE_ATUAL;
-      if (regraFrete) assertFreteNaRegraAtual(modalidadeVenda, valorMelancia, freteTotal);
-      const valorTotal = totalDaVenda(modalidadeVenda, valorMelancia, freteTotal, icmsVenda, responsabilidadeFrete, regraFrete);
+      const modalidadeVenda = data.modalidadeVenda ?? ModalidadeVenda.VENDA_COLOCADA;
+      assertFreteNaRegraAtual(modalidadeVenda, valorMelancia, freteTotal);
+      const valorTotal = totalDaVenda(modalidadeVenda, valorMelancia, freteTotal, icmsVenda, null, REGRA_FRETE_ATUAL);
       assertPrice(precoMelancia);
       assertMoney(valorMelancia, 'Valor da melancia', true);
       assertMoney(freteTotal, 'Frete');
@@ -551,18 +552,11 @@ export class VendasService {
 
             destino: data.destino,
 
-            tipoFrete: regraFrete ? null : (tipoFreteDaResponsabilidade(responsabilidadeFrete) ?? data.tipoFrete),
+            tipoFrete: null,
 
-            regraFrete,
+            regraFrete: REGRA_FRETE_ATUAL,
 
             modalidadeVenda,
-
-            responsabilidadeFrete,
-
-            custoFreteTransportador:
-              responsabilidadeFrete === ResponsabilidadeFrete.EMPRESA_COBRA_DO_CLIENTE && data.custoFreteTransportador !== undefined
-                ? new Prisma.Decimal(data.custoFreteTransportador)
-                : null,
 
             ////////////////////////////////////////////////////
             // CAMINHÃO

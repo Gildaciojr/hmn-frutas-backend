@@ -171,16 +171,20 @@ export function buildClienteRelatorioTemplate(
       },
       data.operacoes.some((venda) => venda.composicao)
         ? table(
-            ['Data', 'Pedido / romaneio', 'Modalidade', 'Valor da venda', 'Frete (motorista)', 'Devido à HMN'],
-            [52, '*', 52, 70, 62, 70],
-            data.operacoes.map((venda) => [
-              civil(venda.dataVenda),
-              `${venda.numeroPedido || '-'} / ${venda.numeroRomaneio || '-'}`,
-              venda.composicao?.modalidade ?? '-',
-              venda.composicao ? money(venda.composicao.valorVenda) : '-',
-              venda.composicao ? money(venda.composicao.frete) : '-',
-              money(venda.valorTotal),
-            ]),
+            ['Data', 'Pedido / romaneio', 'Placa', 'Kg líquido', 'Modalidade', 'Total comercial', 'Frete', 'Valor total (devido à HMN)'],
+            [44, '*', 42, 40, 50, 56, 50, 62],
+            data.operacoes.map((venda) =>
+              [
+                civil(venda.dataVenda),
+                `${venda.numeroPedido || '-'} / ${venda.numeroRomaneio || '-'}`,
+                venda.placa || '-',
+                venda.pesoLiquido.toLocaleString('pt-BR'),
+                venda.composicao?.modalidade ?? '-',
+                venda.composicao ? money(venda.composicao.valorVenda) : '-',
+                venda.composicao ? money(venda.composicao.frete) : '-',
+                money(venda.valorTotal),
+              ].map((text) => ({ text, fontSize: 7 })),
+            ),
           )
         : table(
             ['Data', 'Pedido / romaneio', 'Placa', 'Kg líquido', 'Valor total'],
