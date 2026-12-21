@@ -171,7 +171,7 @@ export function buildClienteRelatorioTemplate(
       },
       data.operacoes.some((venda) => venda.composicao)
         ? table(
-            ['Data', 'Pedido / romaneio', 'Placa', 'Kg líquido', 'Modalidade', 'Total comercial', 'Frete', 'Valor total (devido à HMN)'],
+            ['Data', 'Pedido / romaneio', 'Placa', 'Kg líquido', 'Modalidade', 'Valor da venda', 'Frete', 'Valor a receber'],
             [44, '*', 42, 40, 50, 56, 50, 62],
             data.operacoes.map((venda) =>
               [

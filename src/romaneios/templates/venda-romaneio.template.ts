@@ -279,7 +279,7 @@ export function buildVendaRomaneioTemplate(
           temValor(venda.valorMelancia) ? dinheiro(venda.valorMelancia) : null,
         ],
         [
-          responsabilidade ? ROTULO_FRETE[responsabilidade] : composicao ? 'Frete (pago ao motorista)' : 'Valor do frete',
+          responsabilidade ? ROTULO_FRETE[responsabilidade] : composicao ? 'Frete' : 'Valor do frete',
           temFreteTotal ? dinheiro(frete) : null,
         ],
         ['Valor da venda', composicao ? dinheiro(composicao.valorVenda) : null],
@@ -291,11 +291,11 @@ export function buildVendaRomaneioTemplate(
               ? dinheiro(adiantamento)
               : `${dinheiro(adiantamento)} (não deduzido do total negociado)`,
         ],
-        ['Modalidade de venda', composicao ? composicao.modalidade : responsabilidade ? null : maisFrete ? 'Venda + frete' : venda.modalidadeVenda ? 'Venda colocada' : null],
+        [composicao ? 'Modalidade' : 'Modalidade de venda', composicao ? composicao.modalidade : responsabilidade ? null : maisFrete ? 'Venda + frete' : venda.modalidadeVenda ? 'Venda colocada' : null],
         ['Modalidade frete', temFrete && !responsabilidade && !composicao ? venda.tipoFrete : null],
         ['Preço do frete', temPrecoFrete ? dinheiro(precoFrete) : null],
       ],
-      composicao ? 'VALOR DEVIDO À HMN' : 'VALOR TOTAL DA VENDA',
+      composicao ? 'VALOR A RECEBER' : 'VALOR TOTAL DA VENDA',
       dinheiro(venda.valorTotal),
     ),
     observacoes(venda.observacoes),
