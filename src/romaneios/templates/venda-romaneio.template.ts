@@ -17,6 +17,7 @@ import {
   mesmoValor,
   observacoes,
   quantidade,
+  rotuloQualidade,
   secao,
   temValor,
   type TituloFinanceiro,
@@ -165,6 +166,10 @@ export interface VendaRomaneioData {
 
     valorTotal: unknown;
 
+    /** Interno: nunca é impresso. */
+
+    descontoFinanceiro?: unknown;
+
     ////////////////////////////////////////////////////////
     // OBSERVAÇÕES
     ////////////////////////////////////////////////////////
@@ -230,7 +235,7 @@ export function buildVendaRomaneioTemplate(
     adiantamento !== null &&
     venda.icmsNoCalculo !== false &&
     temValor(venda.valorMelancia) &&
-    mesmoValor(totalComposto, venda.valorTotal);
+    mesmoValor(totalComposto, Number(venda.valorTotal) + Number(venda.descontoFinanceiro ?? 0));
   const emissao = `Registrada em ${dataHora(new Date(venda.createdAt))}`;
 
   return documento(empresa, TITULO, referencia, [
@@ -251,7 +256,6 @@ export function buildVendaRomaneioTemplate(
         ['Documento da venda', documentoInterno],
         ['Telefone', venda.telefone],
         ['Produto', venda.produto],
-        ['Qualidade', venda.qualidade],
       ],
       ['Cliente'],
     ),
@@ -271,6 +275,7 @@ export function buildVendaRomaneioTemplate(
         ['Peso bruto', quantidade(venda.pesoBruto, 'kg')],
         ['Peso líquido', quantidade(venda.pesoLiquido, 'kg')],
         ['Peso descontado', quantidade(venda.pesoDesconto, 'kg')],
+        ['Qualidade', rotuloQualidade(venda.qualidade)],
         ['Frutas', quantidade(venda.quantidadeFrutas)],
         ['Média por fruta', quantidade(venda.mediaFruta, 'kg')],
         ['Preço por kg', dinheiro(venda.precoMelancia ?? venda.valorPorKg)],

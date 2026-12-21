@@ -6,6 +6,7 @@ import { DocumentKind, reserveDocumentNumber } from '../common/utils/document-nu
 import type { VersaoEsperadaDto } from '../common/dto/versao-esperada.dto';
 import { createWithIntention, type CreationIntent } from '../common/utils/operational-intention';
 import { FinalidadeDespesa, ModalidadeVenda, ResponsabilidadeFrete, TipoIntencaoOperacional } from '@prisma/client';
+import { aplicarDesconto, descontoInformado } from '../common/utils/desconto-financeiro';
 import { telaDesatualizada, assertFreteNaRegraAtual, assertResponsabilidadeFrete, REGRA_FRETE_ATUAL, modalidadeDaResponsabilidade, tipoFreteDaResponsabilidade, totalDaVenda } from './venda-modalidade';
 import { RetornoEstoque, SaldoFinanceiro } from '../common/dto/decisao-gestao.dto';
 import { assertAdminActor, baixarSaldoTitulo, somaPagamentos } from '../common/utils/gestao-saldo';
@@ -388,12 +389,15 @@ export class VendasService {
       const icmsVenda = new Prisma.Decimal(data.icmsOutros ?? 0);
       const modalidadeVenda = data.modalidadeVenda ?? ModalidadeVenda.VENDA_COLOCADA;
       assertFreteNaRegraAtual(modalidadeVenda, valorMelancia, freteTotal);
-      const valorTotal = totalDaVenda(modalidadeVenda, valorMelancia, freteTotal, icmsVenda, null, REGRA_FRETE_ATUAL);
+      const valorComercial = totalDaVenda(modalidadeVenda, valorMelancia, freteTotal, icmsVenda, null, REGRA_FRETE_ATUAL);
+      const desconto = descontoInformado(data.descontoFinanceiro);
+      const valorTotal = aplicarDesconto(valorComercial, desconto);
       assertPrice(precoMelancia);
       assertMoney(valorMelancia, 'Valor da melancia', true);
       assertMoney(freteTotal, 'Frete');
       assertMoney(valorTotal, 'Valor total', true);
-      assertDerivedValue(data.valorTotal, valorTotal, 'Valor total', true);
+      // Clientes informam o total comercial; o desconto é aplicado só aqui.
+      assertDerivedValue(data.valorTotal, valorComercial, 'Valor total', true);
 
       ////////////////////////////////////////////////////////
       // COMPATIBILIDADE LEGADA
@@ -621,6 +625,8 @@ export class VendasService {
             freteTotal,
 
             valorTotal,
+
+            descontoFinanceiro: desconto.gt(0) ? desconto : null,
 
             ////////////////////////////////////////////////////
             // STATUS PAGAMENTO
@@ -1293,7 +1299,12 @@ export class VendasService {
         supplied: data.valorMelancia,
         changed: baseAlterada || auxiliaresAlterados,
       });
-      const preserveCommercial = !baseAlterada && !auxiliaresAlterados && data.confirmacaoComercial === undefined;
+      const preserveBase = !baseAlterada && !auxiliaresAlterados && data.confirmacaoComercial === undefined;
+      const descontoAnterior = new Prisma.Decimal(venda.descontoFinanceiro ?? 0);
+      const desconto = descontoInformado(data.descontoFinanceiro, venda.descontoFinanceiro);
+      const descontoAlterado = !desconto.eq(descontoAnterior);
+      const preserveCommercial = preserveBase && !descontoAlterado;
+      if (descontoAlterado) requireAuditReason();
       if (!preserveCommercial && !transacao.valor.eq(venda.valorTotal)) {
         throw new ConflictException('Divergência entre venda e título. Conciliação individual autorizada necessária antes de alterar valores.');
       }
@@ -1301,8 +1312,9 @@ export class VendasService {
       const icmsAlterado = data.icmsOutros !== undefined && !new Prisma.Decimal(data.icmsOutros).eq(venda.icmsOutros ?? 0);
       const aplicaIcms = venda.icmsNoCalculo || icmsAlterado;
       const icmsVenda = new Prisma.Decimal(aplicaIcms ? data.icmsOutros ?? venda.icmsOutros ?? 0 : 0);
-      const valorTotal = preserveCommercial ? venda.valorTotal : totalDaVenda(modalidadeVenda, valorMelancia, freteTotal, icmsVenda, responsabilidadeFrete, venda.regraFrete);
-      assertDerivedValue(data.valorTotal, valorTotal, 'Valor total', true);
+      const valorComercial = preserveBase ? venda.valorTotal.add(descontoAnterior) : totalDaVenda(modalidadeVenda, valorMelancia, freteTotal, icmsVenda, responsabilidadeFrete, venda.regraFrete);
+      const valorTotal = preserveCommercial ? venda.valorTotal : aplicarDesconto(valorComercial, desconto);
+      assertDerivedValue(data.valorTotal, valorComercial, 'Valor total', true);
       if (venda.regraFrete === REGRA_FRETE_ATUAL && !preserveCommercial) assertFreteNaRegraAtual(modalidadeVenda, valorMelancia, freteTotal);
       const valorMuda = !preserveCommercial && !valorTotal.eq(transacao.valor);
       if (valorMuda && new Prisma.Decimal(transacao.valorBaixado ?? 0).gt(0))
@@ -1468,6 +1480,8 @@ export class VendasService {
 
             freteTotal: baseAlterada ? freteTotal : venda.freteTotal,
             icmsNoCalculo: aplicaIcms,
+
+            descontoFinanceiro: desconto.gt(0) ? desconto : null,
 
             valorTotal,
 

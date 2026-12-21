@@ -20,6 +20,7 @@ export function composicaoFrete(venda: {
   modalidadeVenda?: ModalidadeVenda | string | null;
   valorMelancia?: unknown;
   freteTotal?: unknown;
+  descontoFinanceiro?: unknown;
 }): { modalidade: 'Colocado' | '+ Frete'; valorVenda: number; frete: number } | null {
   if (venda.regraFrete !== REGRA_FRETE_ATUAL) return null;
   const maisFrete = venda.modalidadeVenda === ModalidadeVenda.VENDA_MAIS_FRETE;
@@ -27,7 +28,9 @@ export function composicaoFrete(venda: {
   const mercadoria = new Prisma.Decimal(Number(venda.valorMelancia ?? 0));
   return {
     modalidade: maisFrete ? '+ Frete' : 'Colocado',
-    valorVenda: (maisFrete ? mercadoria.add(frete) : mercadoria).toNumber(),
+    valorVenda: (maisFrete ? mercadoria.add(frete) : mercadoria)
+      .sub(Number(venda.descontoFinanceiro ?? 0))
+      .toNumber(),
     frete: frete.toNumber(),
   };
 }

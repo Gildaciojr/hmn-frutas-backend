@@ -275,6 +275,11 @@ export class CreateVendaDto {
   freteTotal?: number;
 
   @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  descontoFinanceiro?: number;
+
+  @IsOptional()
   @IsNumber()
   @Min(0)
   valorTotal?: number;

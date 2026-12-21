@@ -310,6 +310,8 @@ model Compra {
 
   icmsOutros Decimal? @db.Decimal(10, 2)
   icmsNoCalculo Boolean @default(false)
+  /// 06IJ.15: desconto negociado em reais; valorTotal já é líquido dele.
+  descontoFinanceiro Decimal? @db.Decimal(12, 2)
 
   //////////////////////////////////////////////////
   // PESAGEM
@@ -504,6 +506,9 @@ model Venda {
   despesasFrete DespesaOperacional[] @relation("DespesaFreteVenda")
 
   // Custo efetivo do transportador quando a empresa cobra o frete do cliente (pode diferir do valor cobrado).
+  /// 06IJ.15: desconto negociado em reais; valorTotal já é líquido dele.
+  descontoFinanceiro Decimal? @db.Decimal(12, 2)
+
   /// 2 = regra de frete 06IJ.14; NULL = regras anteriores.
   regraFrete              Int?
   custoFreteTransportador Decimal? @db.Decimal(12, 2)

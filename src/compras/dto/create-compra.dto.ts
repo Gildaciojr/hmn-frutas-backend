@@ -237,6 +237,11 @@ export class CreateCompraDto {
   // ==============================================
 
   @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  descontoFinanceiro?: number;
+
+  @IsOptional()
   @IsNumber()
   valorTotal?: number;
 

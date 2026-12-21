@@ -6,6 +6,7 @@ import { originAvailability } from '../common/utils/stock-transaction';
 import { DocumentKind, reserveDocumentNumber } from '../common/utils/document-number';
 import { createWithIntention, type CreationIntent } from '../common/utils/operational-intention';
 import { TipoIntencaoOperacional } from '@prisma/client';
+import { aplicarDesconto, descontoInformado } from '../common/utils/desconto-financeiro';
 import { assertExpectedVersion, type HttpMutationContext } from '../common/utils/operational-version';
 import { q2 } from '../common/utils/money-q2';
 import { assertStockTransition, originBalance, stockTransaction } from '../common/utils/stock-transaction';
@@ -233,13 +234,15 @@ export class ComprasService {
       // ICMS/outros informado é descontado do valor devido ao fornecedor.
       const icms = new Prisma.Decimal(data.icmsOutros ?? 0);
 
-      const valorTotal = commercialValue({
+      const desconto = descontoInformado(data.descontoFinanceiro);
+      const valorComercial = commercialValue({
         confirmation: data.confirmacaoComercial,
         calculated: totalBruto.sub(despesas).sub(icms),
         supplied: data.valorTotal,
         changed: false,
         legacyCreationNegotiation: true,
       });
+      const valorTotal = aplicarDesconto(valorComercial, desconto);
 
       assertPrice(precoKg);
       assertMoney(totalBruto, 'Total bruto', true);
@@ -370,6 +373,8 @@ export class ComprasService {
           despesas,
 
           valorTotal,
+
+          descontoFinanceiro: desconto.gt(0) ? desconto : null,
 
           icmsNoCalculo: true,
 
@@ -632,7 +637,14 @@ export class ComprasService {
 
       const auxiliaresAlterados = data.icmsOutros !== undefined && !new Prisma.Decimal(data.icmsOutros).eq(compra.icmsOutros ?? 0);
       const recalcular = baseAlterada || data.confirmacaoComercial === ConfirmacaoComercial.RECALCULAR;
-      const alteracaoFinanceira = baseAlterada || auxiliaresAlterados || data.confirmacaoComercial !== undefined;
+      const descontoAnterior = new Prisma.Decimal(compra.descontoFinanceiro ?? 0);
+      const desconto = descontoInformado(data.descontoFinanceiro, compra.descontoFinanceiro);
+      const descontoAlterado = !desconto.eq(descontoAnterior);
+      // Tela sem o campo mostra o valor já com desconto: negociar por ela descontaria duas vezes.
+      if (data.confirmacaoComercial === ConfirmacaoComercial.NEGOCIAR && descontoAnterior.gt(0) && data.descontoFinanceiro === undefined) {
+        throw new ConflictException({ code: 'TELA_DESATUALIZADA', message: 'Esta compra tem desconto e a tela está desatualizada. Atualize a página e edite novamente. Nada foi gravado.' });
+      }
+      const alteracaoFinanceira = baseAlterada || auxiliaresAlterados || descontoAlterado || data.confirmacaoComercial !== undefined;
       if (alteracaoFinanceira && !transacao.valor.eq(compra.valorTotal)) {
         throw new ConflictException('Divergência entre compra e título. Conciliação individual autorizada necessária antes de alterar valores.');
       }
@@ -663,13 +675,16 @@ export class ComprasService {
       const aplicaIcms = compra.icmsNoCalculo || auxiliaresAlterados;
       const icms = new Prisma.Decimal(aplicaIcms ? data.icmsOutros ?? compra.icmsOutros ?? 0 : 0);
 
-      const valorTotal = commercialValue({
+      // O valor comercial (antes do desconto) é o que se mantém, recalcula ou negocia.
+      const valorComercial = commercialValue({
         confirmation: data.confirmacaoComercial,
-        previous: compra.valorTotal,
+        previous: compra.valorTotal.add(descontoAnterior),
         calculated: totalBruto.sub(despesas).sub(icms),
         supplied: data.valorTotal,
         changed: baseAlterada || auxiliaresAlterados,
       });
+      const valorTotal = aplicarDesconto(valorComercial, desconto);
+      if (descontoAlterado) requireAuditReason();
       assertDerivedValue(data.mediaFruta, mediaFruta, 'Média da fruta');
       assertDerivedValue(data.descontoKgCalculado, descontoKgCalculado, 'Desconto calculado');
       assertDerivedValue(data.kgLiquido, kgLiquido, 'Peso líquido');
@@ -774,6 +789,8 @@ export class ComprasService {
           valorTotal,
 
           icmsNoCalculo: aplicaIcms,
+
+          descontoFinanceiro: desconto.gt(0) ? desconto : null,
 
           caminhoes: data.caminhoes ?? compra.caminhoes,
 

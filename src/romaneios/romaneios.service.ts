@@ -351,6 +351,7 @@ export class RomaneiosService {
         icmsOutros: compra.icmsOutros,
 
         valorTotal: compra.valorTotal,
+        descontoFinanceiro: compra.descontoFinanceiro,
 
         transacoes: compra.transacoes.map((transacao) => ({
           id: transacao.id,

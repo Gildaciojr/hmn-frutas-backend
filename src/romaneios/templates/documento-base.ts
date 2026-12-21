@@ -571,3 +571,11 @@ export function documento(
     }),
   };
 }
+
+/** Só o que foi registrado: valores antigos em texto livre saem como estão. */
+export function rotuloQualidade(valor?: string | null): string | null {
+  const texto = valor?.trim();
+  if (!texto) return null;
+  const rotulos: Record<string, string> = { GRAUDA: 'Graúda', MEDIA: 'Média', MIUDA: 'Miúda' };
+  return rotulos[texto] ?? texto;
+}

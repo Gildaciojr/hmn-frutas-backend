@@ -15,6 +15,7 @@ import {
   identificacao,
   observacoes,
   quantidade,
+  rotuloQualidade,
   secao,
   veiculo,
 } from './documento-base';
@@ -164,6 +165,9 @@ export interface CompraRomaneioCompra {
 
   valorTotal?: unknown;
 
+  /** Interno: nunca é impresso. */
+  descontoFinanceiro?: unknown;
+
   ////////////////////////////////////////////////////////////
   // FINANCEIRO
   ////////////////////////////////////////////////////////////
@@ -189,17 +193,6 @@ export interface CompraRomaneioData {
   compra: CompraRomaneioCompra;
 }
 
-function politicaDesconto(compra: CompraRomaneioCompra): string | null {
-  if (compra.tipoDesconto === 'PERCENTUAL') {
-    return `Percentual de ${quantidade(compra.descontoPercentualAplicado ?? 0)}%`;
-  }
-  if (compra.tipoDesconto === 'MANUAL_KG') return 'Manual, em kg';
-  if (compra.tipoDesconto === 'AUTOMATICO_MODELO') {
-    return 'Automático pelo veículo';
-  }
-  return null;
-}
-
 const TITULO = 'Comprovante de Carga — Particular de Compra';
 
 export function buildCompraRomaneioTemplate(
@@ -216,7 +209,7 @@ export function buildCompraRomaneioTemplate(
     compra.icmsNoCalculo !== false &&
     mesmoValor(
       Number(compra.totalBruto) - Number(compra.despesas ?? 0) - adiantamento,
-      compra.valorTotal,
+      Number(compra.valorTotal) + Number(compra.descontoFinanceiro ?? 0),
     );
   const fornecedor = compra.fornecedor?.nome?.trim() || compra.cliente?.nome;
 
@@ -251,7 +244,7 @@ export function buildCompraRomaneioTemplate(
         ['Peso bruto', quantidade(compra.kgBruto, 'kg')],
         ['Peso líquido', quantidade(compra.kgLiquido, 'kg')],
         ['Peso descontado', quantidade(compra.descontoKgCalculado, 'kg')],
-        ['Desconto', politicaDesconto(compra)],
+        ['Qualidade', rotuloQualidade(compra.qualidadeFruta)],
         ['Frutas', quantidade(compra.quantidadeFrutas)],
         ['Média por fruta', quantidade(compra.mediaFruta, 'kg')],
         ['Preço por kg', dinheiro(compra.precoKg)],
@@ -268,7 +261,6 @@ export function buildCompraRomaneioTemplate(
               ? dinheiro(adiantamento)
               : `${dinheiro(adiantamento)} (não deduzido do total negociado)`,
         ],
-        ['Qualidade', compra.qualidadeFruta],
       ],
       'VALOR TOTAL DA COMPRA',
       dinheiro(compra.valorTotal),
