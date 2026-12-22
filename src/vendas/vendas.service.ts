@@ -154,6 +154,8 @@ export class VendasService {
               numeroRomaneio: true,
               compraOrigemNumeroFolha: true,
               placa: true,
+              pesoBruto: true,
+              pesoDesconto: true,
               pesoLiquido: true,
               valorPorKg: true,
               valorMelancia: true,

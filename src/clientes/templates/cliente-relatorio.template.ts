@@ -22,6 +22,8 @@ export interface ClienteRelatorioData {
     numeroPedido: string | null;
     numeroRomaneio: string | null;
     placa: string | null;
+    pesoBruto?: number;
+    pesoDesconto?: number;
     pesoLiquido: number;
     valorPorKg: number;
     valorTotal: number;
@@ -65,10 +67,15 @@ const instant = (date: Date | null) =>
         timeZone: 'America/Sao_Paulo',
       }).format(date)
     : '-';
+function kg(valor: number | undefined): string {
+  return valor === undefined ? '-' : valor.toLocaleString('pt-BR');
+}
+
 function table(
   headers: string[],
   widths: (number | '*')[],
   rows: TableCell[][],
+  headerSize?: number,
 ): Content {
   return {
     margin: [0, 6, 0, 14],
@@ -81,6 +88,7 @@ function table(
           bold: true,
           fillColor: '#EEF6EF',
           color: '#166534',
+          ...(headerSize ? { fontSize: headerSize } : {}),
         })),
         ...(rows.length
           ? rows
@@ -171,13 +179,15 @@ export function buildClienteRelatorioTemplate(
       },
       data.operacoes.some((venda) => venda.composicao)
         ? table(
-            ['Data', 'Pedido / romaneio', 'Placa', 'Kg líquido', 'Modalidade', 'Valor da venda', 'Frete', 'Valor a receber'],
-            [44, '*', 42, 40, 50, 56, 50, 62],
+            ['Data', 'Pedido / romaneio', 'Placa', 'Peso bruto', 'Desconto (kg)', 'Peso líquido', 'Modalidade', 'Valor da venda', 'Frete', 'Valor a receber'],
+            [38, '*', 36, 36, 44, 38, 46, 52, 52, 54],
             data.operacoes.map((venda) =>
               [
                 civil(venda.dataVenda),
                 `${venda.numeroPedido || '-'} / ${venda.numeroRomaneio || '-'}`,
                 venda.placa || '-',
+                kg(venda.pesoBruto),
+                kg(venda.pesoDesconto),
                 venda.pesoLiquido.toLocaleString('pt-BR'),
                 venda.composicao?.modalidade ?? '-',
                 venda.composicao ? money(venda.composicao.valorVenda) : '-',
@@ -185,14 +195,17 @@ export function buildClienteRelatorioTemplate(
                 money(venda.valorTotal),
               ].map((text) => ({ text, fontSize: 7 })),
             ),
+            6.5,
           )
         : table(
-            ['Data', 'Pedido / romaneio', 'Placa', 'Kg líquido', 'Valor total'],
-            [60, '*', 57, 60, 80],
+            ['Data', 'Pedido / romaneio', 'Placa', 'Peso bruto', 'Desconto (kg)', 'Peso líquido', 'Valor total'],
+            [50, '*', 48, 52, 48, 52, 70],
             data.operacoes.map((venda) => [
               civil(venda.dataVenda),
               `${venda.numeroPedido || '-'} / ${venda.numeroRomaneio || '-'}`,
               venda.placa || '-',
+              kg(venda.pesoBruto),
+              kg(venda.pesoDesconto),
               venda.pesoLiquido.toLocaleString('pt-BR'),
               money(venda.valorTotal),
             ]),

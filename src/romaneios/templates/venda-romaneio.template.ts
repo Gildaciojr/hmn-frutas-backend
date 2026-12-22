@@ -281,7 +281,8 @@ export function buildVendaRomaneioTemplate(
         ['Preço por kg', dinheiro(venda.precoMelancia ?? venda.valorPorKg)],
         [
           composicao ? (maisFrete ? 'Mercadoria' : 'Mercadoria com frete') : maisFrete || responsabilidade ? 'Mercadoria' : 'Valor bruto colocado',
-          temValor(venda.valorMelancia) ? dinheiro(venda.valorMelancia) : null,
+          // Colocado: "Mercadoria com frete" é igual ao "Valor da venda"; a linha só aparece quando traz informação distinta.
+          temValor(venda.valorMelancia) && !(composicao && !maisFrete) ? dinheiro(venda.valorMelancia) : null,
         ],
         [
           responsabilidade ? ROTULO_FRETE[responsabilidade] : composicao ? 'Frete' : 'Valor do frete',

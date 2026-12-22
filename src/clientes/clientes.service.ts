@@ -584,6 +584,8 @@ export class ClientesService {
         numeroPedido: venda.numeroPedido,
         numeroRomaneio: romaneioVisivel(venda),
         placa: venda.placa,
+        pesoBruto: Number(venda.pesoBruto ?? 0),
+        pesoDesconto: Number(venda.pesoDesconto ?? 0),
         pesoLiquido: venda.pesoLiquido,
         valorPorKg: Number(venda.valorPorKg),
         valorTotal: Number(venda.valorTotal),
