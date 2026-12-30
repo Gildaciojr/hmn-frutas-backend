@@ -16,6 +16,7 @@ import { ComprasModule } from './compras/compras.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { VendasModule } from './vendas/vendas.module';
 import { FinanceiroModule } from './financeiro/financeiro.module';
+import { ComprovantesModule } from './comprovantes/comprovantes.module';
 import { EstoqueModule } from './estoque/estoque.module';
 import { RomaneiosModule } from './romaneios/romaneios.module';
 import { FornecedoresModule } from './fornecedores/fornecedores.module';
@@ -62,6 +63,7 @@ import { WhatsappModule } from './whatsapp/whatsapp.module';
     VendasModule,
     OperacoesModule,
     FinanceiroModule,
+    ComprovantesModule,
     AlertasModule,
     PerdasModule,
     CargasModule,
