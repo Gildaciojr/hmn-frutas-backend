@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { createHash } from 'node:crypto';
 import PdfPrinter from 'pdfmake';
 import type { TDocumentDefinitions } from 'pdfmake/interfaces';
 import { marcaEstornoId } from '../financeiro/estorno-pagamento.service';
@@ -12,6 +13,7 @@ import { operacaoPagamentoId } from '../financeiro/pagamentos-selecionados.servi
 import { PrismaService } from '../prisma/prisma.service';
 import {
   contraparteDoPagamento,
+  nomeNoCadastro,
   incluirComprovante,
   numeroComprovante,
   observacaoPublica,
@@ -89,9 +91,10 @@ function consolidar(lancamentos: Lancamento[]): {
   };
 }
 
+const objeto = (valor: Prisma.JsonValue | undefined) =>
+  valor && typeof valor === 'object' && !Array.isArray(valor) ? valor : null;
+
 function idsDaOperacao(depois: Prisma.JsonValue): string[] {
-  const objeto = (valor: Prisma.JsonValue | undefined) =>
-    valor && typeof valor === 'object' && !Array.isArray(valor) ? valor : null;
   const itens = objeto(objeto(depois)?.operacao)?.itens;
   if (!Array.isArray(itens)) return [];
   return itens.flatMap((item) => {
@@ -106,14 +109,13 @@ export class ComprovantesService {
 
   /** Dados para a tela: o que pode ser emitido a partir deste lançamento. */
   async consultar(pagamentoId: string, atorId: string) {
-    const { natureza, contraparte, lancamento, operacao } = await this.ler(
-      pagamentoId,
-      atorId,
-    );
+    const contexto = await this.ler(pagamentoId, atorId);
+    const { natureza, contraparte, lancamento, operacao } = contexto;
     const { pagamento } = lancamento;
     const conjunto = operacao ? consolidar(operacao.lancamentos) : null;
     return {
       pagamentoId: pagamento.id,
+      versao: this.versao(contexto),
       numero: lancamento.numero,
       natureza,
       titulo: TITULOS[natureza],
@@ -141,6 +143,21 @@ export class ComprovantesService {
           }
         : null,
     };
+  }
+
+  /**
+   * Muda quando qualquer dado impresso muda (estorno, cancelamento, folha, observação). A tela compara
+   * antes de baixar ou compartilhar, para nunca entregar um PDF que deixou de valer.
+   */
+  private versao(contexto: Contexto): string {
+    const itens = contexto.operacao?.lancamentos ?? [contexto.lancamento];
+    const impresso = itens.map((item) => ({
+      ...this.comuns({ ...contexto, lancamento: item }, [item]),
+      efetuadoEm: item.pagamento.pagoEm,
+      estorno: item.estorno,
+      observacoes: observacaoPublica(item.pagamento.observacoes),
+    }));
+    return createHash('sha256').update(JSON.stringify(impresso)).digest('hex');
   }
 
   async emitir(
@@ -269,7 +286,7 @@ export class ComprovantesService {
             message:
               'Este lançamento é um estorno. Emita o documento a partir do pagamento original.',
           });
-        const contraparte = contraparteDoPagamento(pagamento);
+        const contraparte = await this.lerContraparte(tx, pagamento);
         if (!contraparte)
           throw new ConflictException({
             code: 'SEM_CONTRAPARTE',
@@ -295,6 +312,82 @@ export class ComprovantesService {
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
+  }
+
+  /**
+   * Quem pagou ou recebeu, com o nome que tinha na data do pagamento. Alterar o cadastro ou o titular
+   * depois não troca a pessoa de um comprovante antigo.
+   */
+  private async lerContraparte(
+    tx: Prisma.TransactionClient,
+    pagamento: PagamentoComprovante,
+  ): Promise<Contraparte | null> {
+    // A auditoria usa o relógio do banco: comparar com a auditoria do próprio pagamento evita que o
+    // fuso configurado no servidor desloque a comparação.
+    const registro = await tx.auditoriaOperacional.findFirst({
+      where: { entidade: 'PagamentoTransacao', entidadeId: pagamento.id },
+      orderBy: { createdAt: 'asc' },
+      select: { createdAt: true },
+    });
+    const registradoEm = registro?.createdAt ?? pagamento.createdAt;
+    let origem = pagamento;
+    if (!pagamento.clienteId && !pagamento.fornecedorId) {
+      // Lançamento antigo sem a pessoa gravada: vale o titular que o título tinha na época.
+      const titulo = await this.registroAnterior(
+        tx,
+        'Transacao',
+        pagamento.transacaoId,
+        registradoEm,
+      );
+      const id = (valor: Prisma.JsonValue | undefined) =>
+        typeof valor === 'string' ? valor : null;
+      const fornecedorId = id(titulo?.fornecedorId);
+      const clienteId = id(titulo?.clienteId);
+      origem = {
+        ...pagamento,
+        fornecedor: fornecedorId
+          ? await tx.fornecedor.findUnique({
+              where: { id: fornecedorId },
+              ...incluirComprovante.fornecedor,
+            })
+          : null,
+        cliente: clienteId
+          ? await tx.cliente.findUnique({
+              where: { id: clienteId },
+              ...incluirComprovante.cliente,
+            })
+          : null,
+      };
+    }
+    const atual = contraparteDoPagamento(origem);
+    if (!atual?.id) return atual;
+    const cadastro = await this.registroAnterior(
+      tx,
+      atual.tipo === 'CLIENTE' ? 'Cliente' : 'Fornecedor',
+      atual.id,
+      registradoEm,
+    );
+    return { ...atual, nome: nomeNoCadastro(cadastro) ?? atual.nome };
+  }
+
+  /** Como o registro estava em uma data: o "antes" da primeira alteração auditada depois dela. */
+  private async registroAnterior(
+    tx: Prisma.TransactionClient,
+    entidade: 'Cliente' | 'Fornecedor' | 'Transacao',
+    entidadeId: string,
+    data: Date,
+  ) {
+    const alteracao = await tx.auditoriaOperacional.findFirst({
+      where: {
+        entidade,
+        entidadeId,
+        createdAt: { gt: data },
+        antes: { not: Prisma.DbNull },
+      },
+      orderBy: { createdAt: 'asc' },
+      select: { antes: true },
+    });
+    return objeto(alteracao?.antes ?? undefined);
   }
 
   /** Só agrupa com vínculo gravado: a auditoria da operação lista exatamente estes pagamentos. */

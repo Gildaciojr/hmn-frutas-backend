@@ -136,6 +136,16 @@ export function contraparteDoPagamento(
   };
 }
 
+/** Nome completo em um retrato auditado do cadastro; nulo quando o retrato não traz o nome. */
+export function nomeNoCadastro(
+  cadastro: Record<string, unknown> | null,
+): string | null {
+  const partes = [cadastro?.nome, cadastro?.sobrenome].filter(
+    (parte): parte is string => typeof parte === 'string' && parte !== '',
+  );
+  return cadastro?.nome && partes.length ? partes.join(' ') : null;
+}
+
 /** Número curto e estável: deriva da identidade gravada, então toda reemissão traz o mesmo. */
 export function numeroComprovante(
   prefixo: 'PAG' | 'REC' | 'EST',

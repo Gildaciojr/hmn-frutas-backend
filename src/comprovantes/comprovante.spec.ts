@@ -3,6 +3,7 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import {
   contraparteDoPagamento,
+  nomeNoCadastro,
   numeroComprovante,
   observacaoPublica,
   operacoesDoAcordo,
@@ -119,6 +120,19 @@ describe('contraparte', () => {
       'Mercado Central',
     );
     expect(contraparteDoPagamento(pagamento())).toBeNull();
+  });
+});
+
+describe('nome na data do pagamento', () => {
+  it('lê o retrato auditado e ignora retrato sem nome', () => {
+    expect(nomeNoCadastro({ nome: 'João', sobrenome: 'Silva' })).toBe(
+      'João Silva',
+    );
+    expect(nomeNoCadastro({ nome: 'Mercado', sobrenome: null })).toBe(
+      'Mercado',
+    );
+    expect(nomeNoCadastro({ telefone: '1' })).toBeNull();
+    expect(nomeNoCadastro(null)).toBeNull();
   });
 });
 
