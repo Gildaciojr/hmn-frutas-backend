@@ -245,25 +245,32 @@ function aviso(texto: string): Content {
   };
 }
 
+/** Situação do original: quando ocorreu o estorno e, no lançamento individual, o documento dele. */
+function textoEstornado(dados: DadosComprovante): string {
+  const nome = dados.natureza === 'PAGAMENTO' ? 'Pagamento' : 'Recebimento';
+  // Na operação de várias cargas vale o último estorno, que encerrou o conjunto.
+  const em =
+    dados.estorno?.efetuadoEm ??
+    dados.lancamentos
+      .flatMap((item) => item.estornadoEm ?? [])
+      .sort((a, b) => b.getTime() - a.getTime())[0];
+  const referencia = dados.estorno
+    ? ` Referência do estorno: ${dados.estorno.numero}.`
+    : '';
+  return `${nome} estornado${em ? ` em ${dataHora(em)}` : ''}.${referencia}`;
+}
+
 function avisos(dados: DadosComprovante): Content[] {
   const lista: Content[] = [];
   const nome = dados.natureza === 'PAGAMENTO' ? 'pagamento' : 'recebimento';
   if (dados.tipo === 'ESTORNO' && dados.original)
     lista.push(
       aviso(
-        `O ${nome} ${dados.original.numero}, de ${dataHora(dados.original.efetuadoEm)}, foi estornado e deixou de valer. O estorno corrige o registro no sistema e não comprova devolução de dinheiro.`,
+        `Estorno financeiro registrado em ${dataHora(dados.efetuadoEm)}, referente ao comprovante ${dados.original.numero}.`,
       ),
     );
   else if (dados.situacao === 'ESTORNADO')
-    lista.push(
-      aviso(
-        `Documento histórico, sem validade como comprovante de ${nome}.${
-          dados.estorno
-            ? ` Estornado em ${dataHora(dados.estorno.efetuadoEm)} (${dados.estorno.numero}).`
-            : ''
-        }`,
-      ),
-    );
+    lista.push(aviso(textoEstornado(dados)));
   else if (dados.situacao === 'CANCELADO')
     lista.push(
       aviso(

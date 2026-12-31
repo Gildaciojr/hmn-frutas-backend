@@ -245,10 +245,48 @@ describe('documento', () => {
     (situacao) => {
       const { doc, texto } = gerar({ situacao });
       expect(doc.watermark).toMatchObject({ text: situacao });
-      expect(texto).toContain('sem validade como comprovante');
+      if (situacao === 'CANCELADO')
+        expect(texto).toContain('sem validade como comprovante');
+      else {
+        expect(texto).toContain('Pagamento estornado.');
+        expect(texto).not.toMatch(/sem validade|Documento histórico/);
+      }
       expect(texto).not.toContain('REGISTRO CONFIRMADO');
     },
   );
+  it('informa no original quando ocorreu o estorno e qual é o documento', () => {
+    const efetuadoEm = new Date('2026-12-30T13:05:00Z');
+    for (const [natureza, nome] of [
+      ['PAGAMENTO', 'Pagamento'],
+      ['RECEBIMENTO', 'Recebimento'],
+    ] as const) {
+      const { doc, texto } = gerar({
+        natureza,
+        tipo: natureza,
+        situacao: 'ESTORNADO',
+        estorno: { numero: 'EST-9', efetuadoEm },
+      });
+      expect(texto).toContain(
+        `${nome} estornado em 30/12/2026, 10:05. Referência do estorno: EST-9.`,
+      );
+      expect(doc.watermark).toMatchObject({ text: 'ESTORNADO' });
+      expect(texto).toContain('lineThrough');
+    }
+    const conjunto = gerar({
+      situacao: 'ESTORNADO',
+      lancamentos: [
+        { ...linha, situacao: 'ESTORNADO', estornadoEm: efetuadoEm },
+        {
+          ...linha,
+          situacao: 'ESTORNADO',
+          estornadoEm: new Date('2026-12-31T15:00:00Z'),
+        },
+      ],
+    });
+    expect(conjunto.texto).toContain(
+      'Pagamento estornado em 31/12/2026, 12:00.',
+    );
+  });
   it('vincula o estorno ao documento original', () => {
     const { texto } = gerar({
       tipo: 'ESTORNO',
@@ -257,7 +295,10 @@ describe('documento', () => {
       original: { numero: 'PAG-1', efetuadoEm: dados.efetuadoEm },
     });
     expect(texto).toContain('COMPROVANTE DE ESTORNO');
-    expect(texto).toContain('PAG-1');
+    expect(texto).toContain(
+      'Estorno financeiro registrado em 24/12/2026, 23:59, referente ao comprovante PAG-1.',
+    );
+    expect(texto).not.toMatch(/deixou de valer|devolução/i);
   });
 });
 
