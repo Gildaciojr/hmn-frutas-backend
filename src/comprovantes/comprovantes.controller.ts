@@ -11,11 +11,12 @@ import {
 import type { Request, Response } from 'express';
 import type { JwtPayload } from '../auth/auth.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { CentralComprovantesService } from './central.service';
 import {
   ComprovantesService,
   type PdfComprovante,
 } from './comprovantes.service';
-import { EmitirComprovanteDto } from './dto';
+import { ConsultarCentralDto, EmitirComprovanteDto } from './dto';
 
 type Autenticado = Request & { user: JwtPayload };
 
@@ -23,7 +24,15 @@ type Autenticado = Request & { user: JwtPayload };
 @UseGuards(JwtAuthGuard)
 @Controller('financeiro/comprovantes')
 export class ComprovantesController {
-  constructor(private readonly comprovantes: ComprovantesService) {}
+  constructor(
+    private readonly comprovantes: ComprovantesService,
+    private readonly central: CentralComprovantesService,
+  ) {}
+
+  @Get()
+  listar(@Query() filtros: ConsultarCentralDto, @Req() req: Autenticado) {
+    return this.central.listar(filtros, req.user.sub);
+  }
 
   @Get(':pagamentoId')
   consultar(

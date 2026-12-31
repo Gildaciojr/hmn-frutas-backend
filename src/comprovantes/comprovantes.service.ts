@@ -43,7 +43,7 @@ const PdfPrinterClass = PdfPrinter as unknown as {
   };
 };
 
-interface Lancamento {
+export interface Lancamento {
   pagamento: PagamentoComprovante;
   numero: string;
   referencia: string;
@@ -58,7 +58,7 @@ interface OperacaoAgrupada {
   lancamentos: Lancamento[];
 }
 
-interface Contexto {
+export interface Contexto {
   natureza: Natureza;
   contraparte: Contraparte;
   lancamento: Lancamento;
@@ -77,7 +77,7 @@ const soma = (lancamentos: Lancamento[]) =>
   );
 
 /** Total e situação do conjunto: lançamento estornado nunca entra no valor de um comprovante válido. */
-function consolidar(lancamentos: Lancamento[]): {
+export function consolidar(lancamentos: Lancamento[]): {
   valor: Prisma.Decimal;
   situacao: Situacao;
 } {
@@ -182,7 +182,6 @@ export class ComprovantesService {
       numero: operacao
         ? this.numeroDaOperacao(natureza, operacao)
         : lancamento.numero,
-      registro: operacao?.id ?? lancamento.pagamento.id,
       situacao,
       valor,
       efetuadoEm: lancamento.pagamento.pagoEm,
@@ -212,7 +211,6 @@ export class ComprovantesService {
       ...this.comuns(contexto, [lancamento]),
       tipo: 'ESTORNO',
       numero: lancamento.estorno.numero,
-      registro: lancamento.estorno.id,
       situacao: 'ESTORNADO',
       valor: lancamento.pagamento.valor,
       efetuadoEm: lancamento.estorno.efetuadoEm,
@@ -251,7 +249,7 @@ export class ComprovantesService {
     };
   }
 
-  private numeroDaOperacao(natureza: Natureza, operacao: OperacaoAgrupada) {
+  numeroDaOperacao(natureza: Natureza, operacao: OperacaoAgrupada) {
     return numeroComprovante(
       natureza === 'PAGAMENTO' ? 'PAG' : 'REC',
       operacao.id,
@@ -274,44 +272,51 @@ export class ComprovantesService {
           throw new ForbiddenException(
             'Usuário sem acesso aos comprovantes financeiros.',
           );
-        const pagamento = await tx.pagamentoTransacao.findUnique({
-          where: { id: pagamentoId },
-          include: incluirComprovante,
-        });
-        if (!pagamento)
-          throw new NotFoundException('Pagamento não encontrado.');
-        if (pagamento.valor.lte(0))
-          throw new ConflictException({
-            code: 'LANCAMENTO_DE_ESTORNO',
-            message:
-              'Este lançamento é um estorno. Emita o documento a partir do pagamento original.',
-          });
-        const contraparte = await this.lerContraparte(tx, pagamento);
-        if (!contraparte)
-          throw new ConflictException({
-            code: 'SEM_CONTRAPARTE',
-            message:
-              'Este lançamento não tem cliente nem fornecedor vinculado (por exemplo, uma despesa operacional) e não gera comprovante.',
-          });
-        const natureza: Natureza =
-          pagamento.transacao.tipo === 'SAIDA' ? 'PAGAMENTO' : 'RECEBIMENTO';
-        const operacao = await this.lerOperacao(tx, pagamento.id);
-        const pagamentos = operacao?.pagamentos ?? [pagamento];
-        const lancamentos = await this.classificar(tx, pagamentos, natureza);
-        const lancamento = lancamentos.find(
-          (item) => item.pagamento.id === pagamento.id,
-        );
-        if (!lancamento)
-          throw new ConflictException('Registro da operação indisponível.');
-        return {
-          natureza,
-          contraparte,
-          lancamento,
-          operacao: operacao ? { id: operacao.id, lancamentos } : null,
-        };
+        return this.lerContexto(tx, pagamentoId);
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
+  }
+
+  /** Leitura de um lançamento dentro de uma transação somente leitura já aberta. */
+  async lerContexto(
+    tx: Prisma.TransactionClient,
+    pagamentoId: string,
+  ): Promise<Contexto> {
+    const pagamento = await tx.pagamentoTransacao.findUnique({
+      where: { id: pagamentoId },
+      include: incluirComprovante,
+    });
+    if (!pagamento) throw new NotFoundException('Pagamento não encontrado.');
+    if (pagamento.valor.lte(0))
+      throw new ConflictException({
+        code: 'LANCAMENTO_DE_ESTORNO',
+        message:
+          'Este lançamento é um estorno. Emita o documento a partir do pagamento original.',
+      });
+    const contraparte = await this.lerContraparte(tx, pagamento);
+    if (!contraparte)
+      throw new ConflictException({
+        code: 'SEM_CONTRAPARTE',
+        message:
+          'Este lançamento não tem cliente nem fornecedor vinculado (por exemplo, uma despesa operacional) e não gera comprovante.',
+      });
+    const natureza: Natureza =
+      pagamento.transacao.tipo === 'SAIDA' ? 'PAGAMENTO' : 'RECEBIMENTO';
+    const operacao = await this.lerOperacao(tx, pagamento.id);
+    const pagamentos = operacao?.pagamentos ?? [pagamento];
+    const lancamentos = await this.classificar(tx, pagamentos, natureza);
+    const lancamento = lancamentos.find(
+      (item) => item.pagamento.id === pagamento.id,
+    );
+    if (!lancamento)
+      throw new ConflictException('Registro da operação indisponível.');
+    return {
+      natureza,
+      contraparte,
+      lancamento,
+      operacao: operacao ? { id: operacao.id, lancamentos } : null,
+    };
   }
 
   /**

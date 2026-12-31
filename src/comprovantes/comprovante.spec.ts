@@ -200,7 +200,6 @@ describe('documento', () => {
   const dados: DadosComprovante = {
     tipo: 'PAGAMENTO',
     numero: 'PAG-1',
-    registro: ID,
     natureza: 'PAGAMENTO',
     situacao: 'VALIDO',
     contraparte: 'João Silva',
@@ -224,7 +223,10 @@ describe('documento', () => {
     const { doc, texto } = gerar();
     expect(texto).toContain('24/12/2026, 23:59');
     expect(texto).toContain('Emitido em 30/12/2026, 09:00');
-    expect(texto).toContain('Não é documento fiscal nem comprovante bancário');
+    expect(texto).toContain(
+      'HMN FRUTAS — Transparência e confiança em cada negociação.',
+    );
+    expect(texto).not.toMatch(/fiscal|bancário/i);
     expect(texto).not.toContain('COMPOSIÇÃO');
     expect(doc.watermark).toBeUndefined();
   });

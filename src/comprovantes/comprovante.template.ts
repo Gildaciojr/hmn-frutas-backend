@@ -35,7 +35,6 @@ export interface LancamentoComprovante {
 export interface DadosComprovante {
   tipo: Natureza | 'ESTORNO';
   numero: string;
-  registro: string;
   natureza: Natureza;
   situacao: Situacao;
   contraparte: string;
@@ -67,6 +66,9 @@ const FORMAS: Record<string, string> = {
   TRANSFERENCIA: 'Transferência',
   BOLETO: 'Boleto',
 };
+
+export const ASSINATURA_INSTITUCIONAL =
+  'HMN FRUTAS — Transparência e confiança em cada negociação.';
 
 export const TITULOS: Record<DadosComprovante['tipo'], string> = {
   PAGAMENTO: 'COMPROVANTE DE PAGAMENTO',
@@ -445,10 +447,11 @@ export function buildComprovanteTemplate(
       dados.lancamentos.length > 1 ? composicao(dados) : null,
       secaoObservacoes(dados.observacoes),
       {
-        margin: [0, 20, 0, 0],
-        fontSize: 8,
-        color: CORES.rotulo,
-        text: `Documento emitido a partir do registro financeiro da HMN Frutas (registro ${dados.registro}). Não é documento fiscal nem comprovante bancário.`,
+        margin: [0, 22, 0, 0],
+        fontSize: 8.5,
+        color: CORES.verde,
+        alignment: 'center',
+        text: ASSINATURA_INSTITUCIONAL,
       },
     ],
     emitidoEm,
